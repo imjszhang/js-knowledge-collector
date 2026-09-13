@@ -1,0 +1,26 @@
+{
+  "name": "js-knowledge-collector",
+  "version": "1.1.0",
+  "description": "Collect, search and export your knowledge library through local MCP tools.",
+  "author": {
+    "name": "imjszhang"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "知识收集器",
+    "shortDescription": "收藏文章、检索知识库、批量入库与导出",
+    "longDescription": "通过本地 MCP 访问知识收集器，支持 SQLite 或远端知识库、网页与本地文档、持久化采集任务。",
+    "developerName": "imjszhang",
+    "category": "Productivity",
+    "capabilities": [
+      "Write"
+    ],
+    "defaultPrompt": [
+      "收藏这篇文章到知识库",
+      "搜索之前收藏的文章",
+      "查看后台采集任务状态"
+    ]
+  },
+  "mcpServers": "./.mcp.json",
+  "license": "MIT"
+}

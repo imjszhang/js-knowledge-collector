@@ -23,17 +23,7 @@
 import * as cheerio from 'cheerio';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { generateFileHash } from '../file-path.js';
-
-function normalizeDirname(dirname) {
-    if (process.platform === 'win32' && dirname.startsWith('/') && dirname[2] === ':') {
-        return dirname.slice(1);
-    }
-    return dirname;
-}
-
-const __dirname = normalizeDirname(path.dirname(fileURLToPath(import.meta.url)));
+import { getCachePath } from '../file-path.js';
 
 /**
  * 从 cheerio 对象中递归提取文本（保留段落换行）
@@ -214,20 +204,10 @@ export async function parseHtml(filePath) {
  * @param {string} filePath 本地 HTML 文件绝对路径
  * @returns {Promise<{error: string, data: object, cachePath: string}>}
  */
-export async function parseHtmlToCache(filePath) {
+export async function parseHtmlToCache(filePath, options = {}) {
   const result = await parseHtml(filePath);
 
-  const fileHash = generateFileHash(filePath);
-  const cachePath = path.resolve(
-    __dirname,
-    '..',
-    '..',
-    'work_dir',
-    'scrape',
-    'local',
-    fileHash,
-    'data.json',
-  );
+  const cachePath = getCachePath(filePath, options.workDir);
 
   // 确保目录存在
   await fs.mkdir(path.dirname(cachePath), { recursive: true });

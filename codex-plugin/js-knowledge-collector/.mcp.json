@@ -1,0 +1,33 @@
+{
+  "mcpServers": {
+    "knowledge": {
+      "command": "node",
+      "args": [
+        "./scripts/launch.mjs",
+        "mcp"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "KNOWLEDGE_CONFIG",
+        "KNOWLEDGE_DATA_DIR",
+        "DB_PATH",
+        "REMOTE_DB_ENABLED",
+        "REMOTE_DB_BASE_URL",
+        "REMOTE_DB_TOKEN",
+        "LLM_API_BASE_URL",
+        "LLM_API_KEY",
+        "LLM_API_MODEL",
+        "FLOMO_API_URL",
+        "FLOMO_WEBHOOK_URL",
+        "JS_EYES_MODULE_PATH",
+        "JS_EYES_WS_URL",
+        "KNOWLEDGE_WORK_DIR",
+        "KNOWLEDGE_EXPORT_DIR",
+        "KNOWLEDGE_JOBS_DB_PATH",
+        "REMOTE_DB_API_PREFIX",
+        "REMOTE_DB_HTTP_PROXY",
+        "LLM_HTTP_PROXY"
+      ]
+    }
+  }
+}

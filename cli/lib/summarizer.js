@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import { chat } from './llm.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -89,9 +90,10 @@ function formatInput(content, title, sourceUrl) {
 
 // ── 单 Agent 处理 ───────────────────────────────────────────────────
 
-async function processWithAgent(prompt, userContent, agentName) {
+async function processWithAgent(prompt, userContent, agentName, llm) {
     log(`[${agentName}] 正在处理 ...`);
-    const result = await chat(prompt, userContent);
+    const result = await chat(prompt, userContent, llm);
+    if (!result) throw new Error(`${agentName} 返回了空内容`);
     log(`[${agentName}] 完成，输出 ${result.length} 字符`);
     return result;
 }
@@ -116,13 +118,14 @@ export async function summarize(scrapeOutputPath, options = {}) {
 
     const userContent = formatInput(content, title, sourceUrl);
 
-    const summary = await processWithAgent(prompts.summary, userContent, '概要');
-    const digest = await processWithAgent(prompts.digest, userContent, '摘要');
-    const recommendation = await processWithAgent(prompts.recommendation, userContent, '推荐');
+    const summary = await processWithAgent(prompts.summary, userContent, '概要', options.llm);
+    const digest = await processWithAgent(prompts.digest, userContent, '摘要', options.llm);
+    const recommendation = await processWithAgent(prompts.recommendation, userContent, '推荐', options.llm);
 
     const baseName = path.basename(scrapeOutputPath, path.extname(scrapeOutputPath));
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const outDir = options.outputDir || path.join(PROJECT_ROOT, 'work_dir', 'summary', `${timestamp}_${baseName}`);
+    const workDir = path.resolve(options.workDir || path.join(PROJECT_ROOT, 'work_dir'));
+    const outDir = path.resolve(options.outputDir || path.join(workDir, 'summary', `${timestamp}_${baseName}_${randomUUID().slice(0, 8)}`));
 
     if (!existsSync(outDir)) await fs.mkdir(outDir, { recursive: true });
 

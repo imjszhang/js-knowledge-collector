@@ -356,7 +356,7 @@ class WebScraper {
 
         if (rule && rule.name === 'wechat') {
             this.url = this.cleanUrl(this.url);
-            console.log(`Cleaned URL: ${this.url}`);
+            console.error(`Cleaned URL: ${this.url}`);
         }
 
         // 对于即刻移动版URL，转换为PC版URL
@@ -364,14 +364,14 @@ class WebScraper {
             const postId = this.url.match(/originalPosts\/([\w]+)/)?.[1];
             if (postId) {
                 this.url = `https://web.okjike.com/originalPost/${postId}`;
-                console.log(`即刻移动版URL已转换为PC版: ${this.url}`);
+                console.error(`即刻移动版URL已转换为PC版: ${this.url}`);
             }
         }
 
         // 对于知乎，先访问首页建立会话（如果有cookies）
         if ((rule && (rule.name === 'zhihu_answer' || rule.name === 'zhihu_zhuanlan')) && headers['Cookie']) {
             try {
-                console.log('正在访问知乎首页建立会话...');
+                console.error('正在访问知乎首页建立会话...');
                 const homeUrl = 'https://www.zhihu.com/';
                 const homeHeaders = { ...headers };
                 // 移除可能干扰的headers
@@ -387,7 +387,7 @@ class WebScraper {
                     throw new Error(`Request failed with status code ${homeResponse.status}`);
                 }
                 await homeResponse.text(); // consume body
-                console.log('✓ 会话建立成功');
+                console.error('✓ 会话建立成功');
                 
                 // 等待一小段时间，模拟真实浏览行为
                 await new Promise(resolve => setTimeout(resolve, 500));
@@ -533,16 +533,16 @@ class WebScraper {
 
     async parseContent() {
         if (!this.content) {
-            console.log('No content to parse');
+            console.error('No content to parse');
             return null;
         }
 
         const rule = this.detectUrlType();
         if (rule) {
-            console.log(`Detected ${rule.name} content page, using parser: ${rule.parser}`);
+            console.error(`Detected ${rule.name} content page, using parser: ${rule.parser}`);
             this.$ = cheerio.load(this.content);
         } else {
-            console.log('No matching rule found, using default parser');
+            console.error('No matching rule found, using default parser');
             this.$ = cheerio.load(this.content);
         }
     }
@@ -559,7 +559,7 @@ class WebScraper {
         if (extractorMethod) {
             return await extractorMethod.call(this);
         } else {
-            console.log(`No extractor method found for ${rule.name}`);
+            console.error(`No extractor method found for ${rule.name}`);
             return {};
         }
     }
@@ -2245,13 +2245,13 @@ class WebScraper {
         const url = new URL(xhsUrl);
         const xsecToken = url.searchParams.get('xsec_token') || '';
         
-        console.log(`提取到的note_id: ${noteId}`);
-        console.log(`提取到的xsec_token: ${xsecToken}`);
-        console.log(`最多抓取评论页数: ${maxPages}`);
+        console.error(`提取到的note_id: ${noteId}`);
+        console.error(`提取到的xsec_token: ${xsecToken}`);
+        console.error(`最多抓取评论页数: ${maxPages}`);
         
         // 如果 maxPages 为 0，直接返回空结果，不进行任何API请求
         if (maxPages === 0) {
-            console.log('maxPages 为 0，跳过评论抓取');
+            console.error('maxPages 为 0，跳过评论抓取');
             return {
                 comments: [],
                 totalCount: 0
@@ -2275,7 +2275,7 @@ class WebScraper {
             // 完全使用当前小红书的headers，不进行任何修改
             headers = xiaohongshuRule.headers;
         } else {
-            console.log("未找到小红书规则，使用默认headers");
+            console.error("未找到小红书规则，使用默认headers");
             headers = {
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.36"
             };
@@ -2295,7 +2295,7 @@ class WebScraper {
                     .replace('{cursor}', cursor)
                     .replace('{xsec_token}', xsecToken);
                 
-                console.log(`正在请求评论API (第${iteration + 1}页): ${apiUrl}`);
+                console.error(`正在请求评论API (第${iteration + 1}页): ${apiUrl}`);
                 
                 // 发送HTTP请求获取网页内容
                 const response = await fetch(apiUrl, {
@@ -2303,11 +2303,11 @@ class WebScraper {
                     signal: AbortSignal.timeout(10000)
                 });
                 
-                console.log(`响应状态码: ${response.status}`);
+                console.error(`响应状态码: ${response.status}`);
                 
                 const responseData = await response.json();
                 const responseText = typeof responseData === 'string' ? responseData : JSON.stringify(responseData);
-                console.log(`响应内容前500字符: ${responseText.substring(0, 500)}`);
+                console.error(`响应内容前500字符: ${responseText.substring(0, 500)}`);
                 
                 // 提取评论
                 let commentList;
@@ -2328,7 +2328,7 @@ class WebScraper {
                 const data = commentList.data;
                 const comments = data.comments || [];
                 
-                console.log(`本次获取到 ${comments.length} 条评论`);
+                console.error(`本次获取到 ${comments.length} 条评论`);
                 
                 // 累加评论数
                 totalCommentsCount += comments.length;
@@ -2340,12 +2340,12 @@ class WebScraper {
                 hasMore = data.has_more || false;
                 cursor = data.cursor || "";
                 
-                console.log(`has_more: ${hasMore}, cursor: ${cursor}`);
+                console.error(`has_more: ${hasMore}, cursor: ${cursor}`);
                 
                 iteration++;
             }
 
-            console.log(`总共获取到 ${totalCommentsCount} 条评论`);
+            console.error(`总共获取到 ${totalCommentsCount} 条评论`);
             return {
                 comments: allComments,
                 totalCount: totalCommentsCount
@@ -2437,7 +2437,7 @@ class WebScraper {
         try {
             this.content = await fs.readFile(filePath, 'utf-8');
             this.$ = cheerio.load(this.content);
-            console.log(`成功加载文件内容并使用解析器 '${parser}' 解析。`);
+            console.error(`成功加载文件内容并使用解析器 '${parser}' 解析。`);
         } catch (error) {
             if (error.code === 'ENOENT') {
                 console.error(`文件未找到: ${filePath}`);
@@ -2457,10 +2457,10 @@ class WebScraper {
                 if (extractorMethod) {
                     return await extractorMethod.call(this);
                 } else {
-                    console.log(`未找到提取器方法: ${extractorMethodName}`);
+                    console.error(`未找到提取器方法: ${extractorMethodName}`);
                 }
             } else {
-                console.log('未能检测到匹配的URL规则。');
+                console.error('未能检测到匹配的URL规则。');
             }
         }
         return {};
@@ -2470,7 +2470,7 @@ class WebScraper {
         try {
             this.content = htmlContent;
             this.$ = cheerio.load(this.content);
-            console.log(`成功加载 HTML 内容并使用解析器 '${parser}' 解析。`);
+            console.error(`成功加载 HTML 内容并使用解析器 '${parser}' 解析。`);
             
             const rule = this.detectUrlType();
             if (rule) {
@@ -2479,10 +2479,10 @@ class WebScraper {
                 if (extractorMethod) {
                     return await extractorMethod.call(this);
                 } else {
-                    console.log(`未找到提取器方法: ${extractorMethodName}`);
+                    console.error(`未找到提取器方法: ${extractorMethodName}`);
                 }
             } else {
-                console.log('未能检测到匹配的 URL 规则。');
+                console.error('未能检测到匹配的 URL 规则。');
             }
         } catch (error) {
             console.error(`提取内容时出错: ${error.message}`);

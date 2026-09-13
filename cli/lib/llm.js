@@ -7,17 +7,19 @@
 
 import OpenAI from 'openai';
 import { createProxiedFetch, resolveLlmProxyUrl } from './http-proxy-fetch.js';
+import { redactError } from './redact.js';
 
-let _client = null;
-
-function getClient() {
-    if (_client) return _client;
-    const baseURL = process.env.LLM_API_BASE_URL;
-    const apiKey = process.env.LLM_API_KEY;
-    if (!baseURL || !apiKey) throw new Error('LLM_API_BASE_URL 和 LLM_API_KEY 环境变量未设置');
-    const fetchImpl = createProxiedFetch(resolveLlmProxyUrl());
-    _client = new OpenAI({ apiKey, baseURL, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
-    return _client;
+function getClient(options = {}) {
+    const baseURL = options.baseURL ?? process.env.LLM_API_BASE_URL;
+    const apiKey = options.apiKey ?? process.env.LLM_API_KEY;
+    if (!baseURL || !apiKey) {
+        throw Object.assign(new Error('请配置 LLM baseURL 和 apiKey，或设置 LLM_API_BASE_URL / LLM_API_KEY'), {
+            code: 'LLM_NOT_CONFIGURED', retryable: false,
+        });
+    }
+    const fetchImpl = createProxiedFetch(options.proxy ?? resolveLlmProxyUrl());
+    // Per-call configuration must never reuse another caller's credentials.
+    return new OpenAI({ apiKey, baseURL, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
 }
 
 function getModel() {
@@ -35,20 +37,24 @@ function getModel() {
  * @returns {Promise<string>} 助理回复文本
  */
 export async function chat(systemPrompt, userMessage, options = {}) {
-    const client = getClient();
-    const model = options.model || getModel();
+    try {
+        const client = getClient(options);
+        const model = options.model || getModel();
 
-    const completion = await client.chat.completions.create({
-        model,
-        messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userMessage },
-        ],
-        max_tokens: options.maxTokens || 4096,
-        temperature: options.temperature ?? 0.7,
-    });
+        const completion = await client.chat.completions.create({
+            model,
+            messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: userMessage },
+            ],
+            max_tokens: options.maxTokens || 4096,
+            temperature: options.temperature ?? 0.7,
+        });
 
-    return completion.choices[0]?.message?.content?.trim() || '';
+        return completion.choices[0]?.message?.content?.trim() || '';
+    } catch (error) {
+        throw redactError(error, { llm: options });
+    }
 }
 
 /**
@@ -58,15 +64,19 @@ export async function chat(systemPrompt, userMessage, options = {}) {
  * @returns {Promise<string>}
  */
 export async function chatMessages(messages, options = {}) {
-    const client = getClient();
-    const model = options.model || getModel();
+    try {
+        const client = getClient(options);
+        const model = options.model || getModel();
 
-    const completion = await client.chat.completions.create({
-        model,
-        messages,
-        max_tokens: options.maxTokens || 4096,
-        temperature: options.temperature ?? 0.7,
-    });
+        const completion = await client.chat.completions.create({
+            model,
+            messages,
+            max_tokens: options.maxTokens || 4096,
+            temperature: options.temperature ?? 0.7,
+        });
 
-    return completion.choices[0]?.message?.content?.trim() || '';
+        return completion.choices[0]?.message?.content?.trim() || '';
+    } catch (error) {
+        throw redactError(error, { llm: options });
+    }
 }

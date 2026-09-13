@@ -68,3 +68,17 @@ test('getArticles sourceUrl exact match', async () => {
         assert.equal(result.data[0].title, 'B');
     });
 });
+
+test('concurrent connections and calls deduplicate inserts atomically', async () => {
+    await withTempDb(async db => {
+        const second = new Database(db.dbPath);
+        await second.connect();
+        try {
+            const results = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+                (i % 2 ? db : second).addRecord({ title: `Attempt ${i}`, source_url: 'https://example.com/concurrent' })));
+            assert.equal(new Set(results.map(r => r.record_id)).size, 1);
+            assert.equal(results.filter(r => !r.existed).length, 1);
+            assert.equal((await db.getStats()).total, 1);
+        } finally { await second.close(); }
+    });
+});

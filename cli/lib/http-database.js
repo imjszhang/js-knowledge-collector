@@ -107,6 +107,10 @@ export default class HttpRemoteDatabase {
         return payload.data;
     }
 
+    async updateRecord(recordId, data) {
+        return this._request('PATCH', `/articles/${encodeURIComponent(recordId)}.json`, { body: data, timeoutMs: this.writeTimeoutMs });
+    }
+
     async deleteRecord(recordId) {
         return this._request('DELETE', `/articles/${encodeURIComponent(recordId)}.json`);
     }
@@ -169,9 +173,9 @@ export default class HttpRemoteDatabase {
             });
         } catch (err) {
             if (err?.name === 'AbortError') {
-                throw new Error(`远程知识库超时 (${timeoutMs}ms): ${this.baseUrl}`);
+                throw Object.assign(new Error(`远程知识库超时 (${timeoutMs}ms): ${this.baseUrl}`), { code: 'STORE_UNAVAILABLE', retryable: true });
             }
-            throw new Error(`远程知识库连接失败: ${err.message}`);
+            throw Object.assign(new Error(`远程知识库连接失败: ${err.message}`), { code: 'STORE_UNAVAILABLE', retryable: true });
         } finally {
             clearTimeout(timer);
         }
@@ -188,12 +192,12 @@ export default class HttpRemoteDatabase {
         }
 
         if (response.status === 401 || response.status === 403) {
-            throw new Error('远程知识库鉴权失败 (401)，请检查 remoteDbToken / REMOTE_DB_TOKEN');
+            throw Object.assign(new Error(`远程知识库鉴权失败 (${response.status})，请检查 remoteDbToken / REMOTE_DB_TOKEN`), { code: 'AUTH_FAILED', retryable: false, status: response.status });
         }
 
         if (!allowed.includes(response.status) && response.status !== 200) {
             const message = payload.message || payload.error || `HTTP ${response.status}`;
-            throw new Error(`远程知识库错误 (${response.status}): ${message}`);
+            throw Object.assign(new Error(`远程知识库错误 (${response.status}): ${message}`), { code: response.status === 404 ? 'NOT_FOUND' : response.status === 429 || response.status >= 500 ? 'STORE_UNAVAILABLE' : 'STORE_INVALID_REQUEST', retryable: response.status === 429 || response.status >= 500, status: response.status });
         }
 
         return payload;

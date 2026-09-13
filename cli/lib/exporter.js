@@ -115,12 +115,19 @@ async function getAllArticles(storeOptions) {
  * @returns {Promise<Object>} 导出结果
  */
 export async function exportArticles(options = {}) {
-    const { format = 'json', force = false, id, dbPath, remote } = options;
+    const { format = 'json', force = false, id, ids, dbPath, remote } = options;
     let articles = await getAllArticles({ dbPath, remote });
 
     if (id) {
         articles = articles.filter(a => a.id === id);
         if (!articles.length) throw new Error(`记录不存在: ${id}`);
+    }
+
+    if (ids) {
+        const requested = new Set(ids);
+        const missing = ids.filter(id => !articles.some(a => a.id === id));
+        if (missing.length) throw new Error(`记录不存在: ${missing.join(', ')}`);
+        articles = articles.filter(a => requested.has(a.id));
     }
 
     if (!articles.length) return { exported: 0, total: 0, format };
@@ -156,16 +163,18 @@ export async function exportArticles(options = {}) {
         if (!toExport.length) return { exported: 0, total: articles.length, format, reason: 'up_to_date' };
 
         const newIds = [];
+        const outputPaths = [];
         for (const article of toExport) {
             const dateStr = parseDate(article.created) || parseDate(article.updated) || new Date().toISOString().slice(0, 10);
             const slug = idToSlug(article.id);
             const filePath = ensureUniquePath(journalDir, dateStr, slug);
             fs.writeFileSync(filePath, articleToMarkdown(article), 'utf-8');
             newIds.push(article.id);
+            outputPaths.push(path.resolve(filePath));
         }
 
         saveExportedIds(prismDir, [...exportedIds, ...newIds]);
-        return { exported: newIds.length, total: articles.length, format, journalDir };
+        return { exported: newIds.length, total: articles.length, format, journalDir: path.resolve(journalDir), outputPaths };
     }
 
     throw new Error(`不支持的导出格式: ${format}`);

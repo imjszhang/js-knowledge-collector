@@ -8,6 +8,7 @@ import { requireApiToken, readJsonBody } from "../cli/lib/api-auth.js";
 import {
   listArticlesPayload,
   createArticlePayload,
+  updateArticlePayload,
   articleDetailPayload,
   deleteArticlePayload,
   statsPayload,
@@ -60,7 +61,7 @@ function sendJson(res, statusCode, body) {
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
   });
   res.end(payload);
@@ -342,7 +343,7 @@ export default function register(api) {
       if (req.method === "OPTIONS") {
         res.writeHead(204, {
           "Access-Control-Allow-Origin": "*",
-          "Access-Control-Allow-Methods": "GET, DELETE, OPTIONS",
+          "Access-Control-Allow-Methods": "GET, PATCH, DELETE, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type, Authorization",
         });
         res.end();
@@ -357,7 +358,12 @@ export default function register(api) {
       const id = match[1];
       const db = await getDb(storeOptions);
       try {
-        if (req.method === "DELETE") {
+        if (req.method === "PATCH") {
+          const auth = requireApiToken(req, apiToken);
+          if (!auth.ok) { sendJson(res, auth.status, { status: "error", message: auth.message }); return; }
+          const result = await updateArticlePayload(db, id, await readJsonBody(req));
+          sendJson(res, result.statusCode, result.body);
+        } else if (req.method === "DELETE") {
           const result = await deleteArticlePayload(db, id);
           sendJson(res, result.statusCode, result.body);
         } else {

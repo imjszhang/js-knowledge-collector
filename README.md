@@ -1,0 +1,111 @@
+# JS Knowledge Collector
+
+从网页或本地 PDF、DOCX、MD、HTML、TXT 收集正文，按需总结，保存到 SQLite 或远端知识库，并检索和导出。现有 CLI、Web UI、OpenClaw 继续可用；新增 Codex skill、stdio MCP 和持久化采集 worker。
+
+## 开发运行
+
+需要 Node.js **22.13+** 和 npm。依赖已使用注册表版本，不再要求相邻的 js-eyes 仓库。
+
+```sh
+npm ci
+npm test
+node cli/knowledge.js --help
+node cli/knowledge.js doctor
+```
+
+旧入口 `node cli/cli.js` 保留原配置和项目数据路径。新入口 `cli/knowledge.js`、`mcp/server.js`、`cli/worker.js` 使用独立用户配置，不读取 OpenClaw 配置，也不自动加载当前目录的 `.env`。
+
+## Codex 插件
+
+插件源码位于 `codex-plugin/js-knowledge-collector`。构建会把运行时和锁定依赖清单放进包内，不复制数据库、缓存、环境文件或 node_modules。
+
+```sh
+npm run build:plugin
+node dist/js-knowledge-collector/scripts/launch.mjs setup
+```
+
+`setup` 使用 `npm ci` 安装当前机器需要的依赖。构建产物为 `dist/js-knowledge-collector`，可复制到其他目录或机器，在目标机器执行 setup 后安装到 Codex。Node/npm 是外部运行环境；浏览器服务不是插件自带的后台服务。源代码包跨平台，安装后的原生依赖需要在目标平台重新 setup。
+
+可将准备好的插件加入个人 marketplace 后用 `codex plugin add js-knowledge-collector@personal` 安装；已有个人 marketplace 名称可能不同，应使用实际名称。安装或更新后在新 Codex 会话使用。不要把本项目的源码目录直接当作包含独立运行时的发行包，先执行构建。
+
+也可以先单独接 MCP（将路径替换为本机绝对路径）：
+
+```sh
+codex mcp add knowledge -- node /absolute/js-knowledge-collector/mcp/server.js
+```
+
+Skill 可单独复制到 `.agents/skills/knowledge-collector`；没有 MCP 时可按照 skill 的运行说明使用 JSON CLI。
+
+## 配置与已有数据
+
+新入口默认读取 `~/.js-knowledge-collector/config.json`，不存在时使用默认值。参考仓库 `config.example.json`；显式 `--config` 指向不存在的文件会报错。
+
+优先级：调用配置／CLI 参数 → 环境变量 → JSON 配置 → 默认值。配置文件中的相对路径以配置文件目录为基准；显式 CLI 路径以当前工作目录为基准。
+
+| 配置 | 环境变量 | 默认值 |
+|---|---|---|
+| 配置文件 | `KNOWLEDGE_CONFIG` | `~/.js-knowledge-collector/config.json` |
+| `dataDir` | `KNOWLEDGE_DATA_DIR` | `~/.js-knowledge-collector` |
+| `dbPath` | `DB_PATH` | `<dataDir>/data.db` |
+| `workDir` | `KNOWLEDGE_WORK_DIR` | `<dataDir>/work` |
+| `exportDir` | `KNOWLEDGE_EXPORT_DIR` | `<dataDir>/exports` |
+| `jobsDbPath` | `KNOWLEDGE_JOBS_DB_PATH` | `<dataDir>/jobs.db` |
+
+接入旧知识库时显式设置 `dbPath` 为旧 `data/data.db` 的绝对路径。不会自动搬迁、合并或覆盖旧库。任务表放在独立 `jobs.db`，即使文章使用远端存储，任务仍保存在本机。
+
+远端示例：
+
+```json
+{
+  "remote": {
+    "enabled": true,
+    "baseUrl": "http://127.0.0.1:3000",
+    "apiPrefix": "/api/v1"
+  }
+}
+```
+
+通过 `REMOTE_DB_TOKEN` 提供认证令牌。支持 `REMOTE_DB_ENABLED`、`REMOTE_DB_BASE_URL`、`REMOTE_DB_API_PREFIX` 和 `REMOTE_DB_HTTP_PROXY`。远端失效会报错，不降级到空本地库。强制更新文章要求远端服务升级到支持 PATCH 的本版本。
+
+摘要使用独立 LLM API：配置 `llm.baseURL/apiKey/model/proxy` 或 `LLM_API_BASE_URL/LLM_API_KEY/LLM_API_MODEL`（代理为 `LLM_HTTP_PROXY`）。不配置时仍可收藏正文，返回明确的摘要失败状态；`noSummary:true` 表示主动跳过。Codex 当前会话不会自动充当该 API。
+
+浏览器 SDK 是可选依赖。`browser.serverUrl` 指向已有 JS Eyes 服务，`browser.modulePath` 或 `JS_EYES_MODULE_PATH` 可指定自定义 SDK；`browser.useBrowser:false` 可显式使用普通 HTTP 抓取。仅安装 SDK 不代表浏览器服务已连接。视频抓取可能还需要 yt-dlp、ffmpeg 等已有运行依赖。
+
+Flomo 使用 `flomo.apiUrl` 或 `FLOMO_API_URL`／`FLOMO_WEBHOOK_URL`，且仅当调用传 `flomo:true` 才发送。不要把令牌、API key、Webhook 写入待分发插件。
+
+## JSON CLI 与 MCP
+
+CLI 输出一行 `{ok:true,data:...}` 或 `{ok:false,error:{code,message,retryable}}`，日志到 stderr，失败退出码为 1。完整工具参数见 `mcp/README.md`。
+
+```sh
+node cli/knowledge.js collect --path /absolute/notes.md --no-summary
+node cli/knowledge.js collect --url https://example.com/article --no-summary --use-browser false
+node cli/knowledge.js search --keyword MCP
+node cli/knowledge.js get --id ARTICLE_ID --content-offset 0 --content-limit 12000
+node cli/knowledge.js export --ids ID1,ID2 --format md --output-dir /absolute/exports
+node cli/knowledge.js enqueue --path /absolute/notes.md --no-summary
+node cli/knowledge.js job-status --id JOB_ID
+```
+
+搜索默认只返回摘要和来源；全文通过详情分页读取。Markdown/JSON 导出同一天重复调用会替换对应日期的导出文件；Prism 保持原增量行为。`force` 刷新抓取和已有记录；`forceSummary` 刷新摘要；总结失败不会抹掉旧摘要，返回警告说明其可能过时。
+
+## 后台任务
+
+```sh
+node cli/worker.js --config /absolute/config.json
+node cli/worker.js --config /absolute/config.json --once
+```
+
+worker 是前台进程，默认串行领取任务。`--once` 最多处理一个当前可领取任务；多个任务应持续运行 worker。SIGINT/SIGTERM 等当前采集结束后退出，强制结束则等待租约到期恢复。不会自动安装系统常驻服务。
+
+状态为 `pending → running → succeeded`，可重试失败进入 `retry_wait`，超过次数或不可重试错误进入 `failed`。同一活动目标排重，`force:true` 创建独立任务。多 worker 使用 SQLite 原子领取和租约避免重复领取。配置 `worker.maxAttempts` 默认 3（首次也计入），`leaseMs` 默认 30000，`pollMs` 默认 1000，`retryBaseMs` 默认 2000。
+
+文章保存后先持久化检查点，再执行 Flomo。发送前持久化意图；发送过程崩溃或响应不确定时，文章任务完成但标记 `flomoStatus:uncertain`，不会自动重发。需要先人工核对 Flomo。后台任务不自动通知外部聊天；可用状态工具查询完成结果。
+
+## 升级与故障处理
+
+升级流程：停止旧 worker → 更新代码／替换源插件 → 构建并 setup → 从实际 marketplace 重新安装 → 在新会话启用并启动 worker。插件缓存可替换，数据目录保持独立；回退时恢复旧代码并继续使用原数据路径。OpenClaw JSONL 队列保留，与新任务数据库互不消费。
+
+`doctor` 返回数据库可用性、路径、LLM 是否配置、SDK 是否安装和 worker 心跳，不输出密钥。SDK 检查不建立浏览器连接；浏览器运行可用性以实际抓取结果为准。`AUTH_FAILED` 检查令牌；`BROWSER_UNAVAILABLE` 检查 SDK／服务；`CONFIG_INVALID` 检查配置；摘要失败查看返回的 `warnings`。
+
+测试覆盖旧 API、远端 PATCH、本地文档和 HTTP 抓取、LLM 隔离、MCP 子进程、任务竞争与崩溃恢复。发布前运行 `npm test`，按 `VALIDATION.md` 复核实际安装与 Codex 验收记录。

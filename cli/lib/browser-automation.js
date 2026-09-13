@@ -14,6 +14,9 @@
  */
 
 import { JsEyesClient } from './js-eyes-client.js';
+import { Console } from 'node:console';
+
+const stderrLogger = new Console({ stdout: process.stderr, stderr: process.stderr });
 
 class BrowserAutomation {
   /**
@@ -26,12 +29,13 @@ class BrowserAutomation {
    */
   constructor(serverUrl, options = {}) {
     const wsUrl = serverUrl || process.env.JS_EYES_WS_URL || 'ws://localhost:18080';
-    this.logger = options.logger || console;
+    this.logger = options.logger || stderrLogger;
 
     this._client = new JsEyesClient(wsUrl, {
       requestInterval: options.requestInterval,
       defaultTimeout: options.defaultTimeout,
       logger: this.logger,
+      modulePath: options.modulePath,
     });
   }
 

@@ -87,6 +87,17 @@ export function generateFileName(url) {
             case 'x_com': { const m = extract(/\/(\w+)\/(status|article)\/(\d+)/); if (m) return `${m[1]}_${m[2]}_${m[3]}.json`; break; }
             case 'reddit': { const m = extract(/\/r\/([\w]+)\/comments\/([\w]+)/); if (m) return `r_${m[1]}_${m[2]}.json`; break; }
             case 'github': { const p = urlObj.pathname.split('/').filter(Boolean); if (p.length >= 2) return `${p[0]}_${p[1]}.json`; break; }
+            case 'youtube': {
+                const id = urlObj.searchParams.get('v') || urlObj.pathname.match(/(?:shorts\/|embed\/|v\/|^\/)([a-zA-Z0-9_-]{11})(?:\/|$)/)?.[1];
+                if (id && /^[a-zA-Z0-9_-]{11}$/.test(id)) return `${id}.json`;
+                break;
+            }
+            case 'bilibili': {
+                const id = url.match(/(?:bilibili\.com\/video\/)(BV[a-zA-Z0-9]{10}|av\d+)/i)?.[1]
+                    || url.match(/b23\.tv\/([a-zA-Z0-9]+)/i)?.[1];
+                if (id) return `${id.toUpperCase()}.json`;
+                break;
+            }
         }
 
         const hostname = urlObj.hostname.replace(/\./g, '_');
@@ -126,12 +137,12 @@ async function getCookiesFromBrowser(url, browser) {
     return [];
 }
 
-export function resolveScrapePaths(url) {
+export function resolveScrapePaths(url, workDir) {
     const ruleName = detectRuleName(url);
     const categoryDir = getCategoryDir(ruleName);
     const fileName = generateFileName(url);
     const baseName = path.basename(fileName, '.json');
-    const postDir = path.join(PROJECT_ROOT, 'work_dir', 'scrape', categoryDir, baseName);
+    const postDir = path.join(path.resolve(workDir || path.join(PROJECT_ROOT, 'work_dir')), 'scrape', categoryDir, baseName);
     const outputPath = path.join(postDir, 'data.json');
     return { ruleName, categoryDir, postDir, outputPath, baseName };
 }
@@ -175,7 +186,7 @@ const log = (msg) => process.stderr.write(msg + '\n');
  * @param {string} ruleName 'bilibili' | 'youtube'
  * @returns {Promise<{outputPath: string, result: Object, category: string}>}
  */
-async function scrapeVideo(url, ruleName) {
+async function scrapeVideo(url, ruleName, options = {}) {
     const categoryDir = getCategoryDir(ruleName);
 
     const platform = ruleName === 'bilibili'
@@ -185,8 +196,7 @@ async function scrapeVideo(url, ruleName) {
     const videoId = platform.extractVideoId(url);
     if (!videoId) throw new Error(`无法从 URL 中提取视频 ID: ${url}`);
 
-    const postDir = path.join(PROJECT_ROOT, 'work_dir', 'scrape', categoryDir, videoId);
-    const outputPath = path.join(postDir, 'data.json');
+    const { postDir, outputPath } = resolveScrapePaths(url, options.workDir);
     if (!existsSync(postDir)) await fs.mkdir(postDir, { recursive: true });
 
     log(`[${ruleName}] 视频 ID: ${videoId}`);
@@ -235,7 +245,7 @@ async function scrapeVideo(url, ruleName) {
     await fs.writeFile(outputPath, JSON.stringify(result, null, 2), 'utf-8');
     log(`抓取结果已保存: ${outputPath}`);
 
-    return { outputPath, result, category: categoryDir };
+    return { outputPath, result, category: categoryDir, postDir };
 }
 
 // ── 核心抓取函数 ────────────────────────────────────────────────────
@@ -257,7 +267,7 @@ export async function scrape(url, options = {}) {
     const ruleName = detectRuleName(url);
 
     if (ruleName === 'bilibili' || ruleName === 'youtube') {
-        return await scrapeVideo(url, ruleName);
+        return await scrapeVideo(url, ruleName, options);
     }
 
     const {
@@ -270,12 +280,12 @@ export async function scrape(url, options = {}) {
     } = options;
 
     const downloadMediaFlag = downloadMediaOpt || downloadVideos;
-    const { categoryDir, postDir, outputPath } = resolveScrapePaths(url);
+    const { categoryDir, postDir, outputPath } = resolveScrapePaths(url, options.workDir);
 
     if (!existsSync(postDir)) await fs.mkdir(postDir, { recursive: true });
 
     const needsBrowser = useBrowser || useBrowserCookies;
-    const browser = needsBrowser ? new BrowserAutomation(browserServer) : null;
+    const browser = needsBrowser ? new BrowserAutomation(browserServer, options.browser || {}) : null;
 
     let customUrlRules = null;
     let result;

@@ -19,6 +19,7 @@ import { requireApiToken, resolveApiToken, readJsonBody } from './api-auth.js';
 import {
     listArticlesPayload,
     createArticlePayload,
+    updateArticlePayload,
     articleDetailPayload,
     deleteArticlePayload,
     statsPayload,
@@ -48,7 +49,7 @@ const MIME_TYPES = {
 
 const CORS = {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
@@ -110,6 +111,13 @@ async function handleApi(ctx, req, res, pathname, searchParams) {
         const id = articleMatch[1];
         if (req.method === 'GET') {
             const result = await articleDetailPayload(ctx.db, id);
+            json(res, result.statusCode, result.body);
+            return;
+        }
+        if (req.method === 'PATCH') {
+            const auth = requireApiToken(req, ctx.apiToken);
+            if (!auth.ok) { json(res, auth.status, { status: 'error', message: auth.message }); return; }
+            const result = await updateArticlePayload(ctx.db, id, await readJsonBody(req));
             json(res, result.statusCode, result.body);
             return;
         }
@@ -177,7 +185,7 @@ function listenUrl(addr) {
 }
 
 export async function startServer(options = {}) {
-    const port = parseInt(options.port, 10) || 3000;
+    const port = options.port == null ? 3000 : parseInt(options.port, 10);
     const host = typeof options.host === 'string' ? options.host.trim() : '';
     const log = (msg) => process.stderr.write(msg + '\n');
     const storeOptions = {

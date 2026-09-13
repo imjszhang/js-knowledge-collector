@@ -7,18 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { detectFileType, generateFileHash } from '../file-path.js';
-
-function normalizeDirname(dirname) {
-    if (process.platform === 'win32' && dirname.startsWith('/') && dirname[2] === ':') {
-        return dirname.slice(1);
-    }
-    return dirname;
-}
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = normalizeDirname(path.resolve(__dirname, '..', '..'));
+import { detectFileType, getCachePath } from '../file-path.js';
 
 /**
  * 解析 frontmatter 并返回 { title, content }
@@ -65,7 +54,7 @@ function parseFrontmatter(content) {
  * @param {string} filePath 本地文件路径
  * @returns {Promise<{error: string, data: Object}>}
  */
-export async function parseMdTxt(filePath) {
+export async function parseMdTxt(filePath, options = {}) {
     // 1. 检测文件是否存在
     const absPath = path.resolve(filePath);
     if (!fs.existsSync(absPath)) {
@@ -113,9 +102,8 @@ export async function parseMdTxt(filePath) {
     };
 
     // 6. 写入缓存
-    const fileHash = generateFileHash(absPath);
-    const cacheDir = path.join(PROJECT_ROOT, 'work_dir', 'scrape', 'local', fileHash);
-    const outputPath = path.join(cacheDir, 'data.json');
+    const outputPath = getCachePath(absPath, options.workDir);
+    const cacheDir = path.dirname(outputPath);
 
     if (!fs.existsSync(cacheDir)) {
         fs.mkdirSync(cacheDir, { recursive: true });
@@ -132,10 +120,9 @@ export async function parseMdTxt(filePath) {
  * @param {string} filePath 本地文件路径
  * @returns {Promise<{error: string, data: Object, cachePath: string}>}
  */
-export async function parseMdTxtToCache(filePath) {
-    const result = await parseMdTxt(filePath);
+export async function parseMdTxtToCache(filePath, options = {}) {
+    const result = await parseMdTxt(filePath, options);
     const absPath = path.resolve(filePath);
-    const fileHash = generateFileHash(absPath);
-    const cachePath = path.join(PROJECT_ROOT, 'work_dir', 'scrape', 'local', fileHash, 'data.json');
+    const cachePath = getCachePath(absPath, options.workDir);
     return { ...result, cachePath };
 }

@@ -36,11 +36,11 @@ const PARSERS = {
  * @param {string} fileType 'md' | 'txt' | 'pdf' | 'docx' | 'html'
  * @returns {Promise<{error: string, data: Object}>}
  */
-export async function parseFile(filePath, fileType) {
+export async function parseFile(filePath, fileType, options = {}) {
     const parser = PARSERS[fileType];
     if (!parser) {
         const missing = fileType === 'pdf' ? 'pdf-parse' : fileType === 'docx' ? 'mammoth' : 'parser';
         throw new Error(`${fileType.toUpperCase()} 解析器尚未实现。${fileType === 'pdf' || fileType === 'docx' ? `请先安装依赖: npm install ${missing}` : '请先创建对应的解析器模块'}`);
     }
-    return parser(filePath);
+    return parser(filePath, options);
 }

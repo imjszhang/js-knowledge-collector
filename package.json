@@ -1,32 +1,45 @@
 {
   "name": "js-knowledge-collector",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "知识收集器 — 从 URL 到知识库的全链路工具。抓取、总结、入库、导出，一站式管理。",
   "author": "imjszhang",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "node cli/cli.js serve",
     "build": "node build/build.js",
     "preview": "npx serve docs -l 3000",
     "cli": "node cli/cli.js",
-    "test": "node --test cli/lib/database.test.js cli/lib/db-config.test.js cli/lib/http-database.test.js cli/lib/server.test.js cli/lib/media/twimg.test.js"
+    "test": "node --test cli/lib/*.test.js cli/lib/media/*.test.js mcp/*.test.js",
+    "knowledge": "node cli/knowledge.js",
+    "mcp": "node mcp/server.js",
+    "worker": "node cli/worker.js",
+    "build:plugin": "node build/plugin.js",
+    "test:plugin": "node --test build/plugin.test.js",
+    "test:codex": "node build/codex-smoke.js"
   },
   "dependencies": {
-    "@js-eyes/client-sdk": "file:../js-eyes/packages/client-sdk",
-    "@js-eyes/protocol": "file:../js-eyes/packages/protocol",
-    "@js-eyes/runtime-paths": "file:../js-eyes/packages/runtime-paths",
+    "@modelcontextprotocol/sdk": "1.30.0",
     "cheerio": "^1.1.2",
     "dotenv": "^16.4.7",
     "fetch-socks": "^1.3.3",
     "mammoth": "^1.12.0",
     "openai": "^6.26.0",
     "pdf-parse": "^2.4.5",
-    "sqlite3": "^5.1.7",
+    "sqlite3": "6.0.1",
     "undici": "^7.25.0",
-    "ws": "^8.18.1"
+    "ws": "8.21.0",
+    "zod": "4.6.4"
+  },
+  "optionalDependencies": {
+    "@js-eyes/client-sdk": "2.10.0"
+  },
+  "bin": {
+    "knowledge": "cli/knowledge.js",
+    "knowledge-mcp": "mcp/server.js",
+    "knowledge-worker": "cli/worker.js"
   }
 }

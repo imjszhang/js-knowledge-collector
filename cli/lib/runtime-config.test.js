@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { resolveRuntimeConfig } from './runtime-config.js';
+
+test('configuration precedence, stable paths, false remote override and secret isolation', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kc-config '));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const configPath = path.join(dir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ dataDir: 'storage', dbPath: 'existing.db', llm: { model: 'file' }, remote: { enabled: true, baseUrl: 'https://example.com' } }));
+    const result = resolveRuntimeConfig({ configPath, remote: { enabled: false }, llm: { model: 'override' } }, { LLM_API_MODEL: 'env', DB_PATH: path.join(dir, 'env.db') });
+    assert.equal(result.dataDir, path.join(dir, 'storage'));
+    assert.equal(result.dbPath, path.join(dir, 'env.db'));
+    assert.equal(result.llm.model, 'override');
+    assert.equal(result.remote.enabled, false);
+    assert.equal(result.llm.apiKey, undefined);
+    assert.equal(result.jobsDbPath, path.join(dir, 'storage/jobs.db'));
+});
+
+test('explicit missing or invalid configuration fails instead of changing database', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kc-config-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const configPath = path.join(dir, 'bad.json');
+    assert.throws(() => resolveRuntimeConfig({ configPath }, {}), { code: 'CONFIG_INVALID' });
+    fs.writeFileSync(configPath, '{');
+    assert.throws(() => resolveRuntimeConfig({ configPath }, {}), { code: 'CONFIG_INVALID' });
+    fs.writeFileSync(configPath, JSON.stringify({ remote: { enabled: true } }));
+    assert.throws(() => resolveRuntimeConfig({ configPath }, {}), { code: 'CONFIG_INVALID' });
+});
+
+test('legacy proxy and browser environment variables override file configuration', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kc-precedence-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const configPath = path.join(dir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ llm: { proxy: 'http://file:1' }, remote: { proxy: 'http://file:2' }, browser: { modulePath: '/file-sdk', serverUrl: 'ws://file:3' } }));
+    const config = resolveRuntimeConfig({ configPath, dataDir: './runtime-test' }, {
+        LLM_HTTP_PROXY: 'http://env:1', REMOTE_DB_HTTP_PROXY: 'http://env:2', JS_EYES_MODULE_PATH: '/env-sdk', JS_EYES_WS_URL: 'ws://env:3',
+    });
+    assert.equal(config.dataDir, path.resolve('runtime-test'));
+    assert.equal(config.llm.proxy, 'http://env:1');
+    assert.equal(config.remote.proxy, 'http://env:2');
+    assert.equal(config.browser.modulePath, '/env-sdk');
+    assert.equal(config.browser.serverUrl, 'ws://env:3');
+    assert.throws(() => resolveRuntimeConfig({ configPath, worker: { maxAttempts: 11 } }, {}), { code: 'CONFIG_INVALID' });
+    assert.throws(() => resolveRuntimeConfig({ configPath, remote: { enabled: 'false' } }, {}), { code: 'CONFIG_INVALID' });
+    assert.throws(() => resolveRuntimeConfig({ configPath, remote: { baseUrl: 'file:///tmp/db' } }, {}), { code: 'CONFIG_INVALID' });
+    assert.throws(() => resolveRuntimeConfig({ configPath, browser: 'wrong' }, {}), { code: 'CONFIG_INVALID' });
+});

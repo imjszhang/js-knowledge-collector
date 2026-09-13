@@ -91,3 +91,12 @@ export async function healthPayload(db, mode) {
         },
     };
 }
+
+export async function updateArticlePayload(db, id, data = {}) {
+    if (!data || Array.isArray(data) || typeof data !== 'object') {
+        return { statusCode: 400, body: { status: 'error', message: 'Expected an article object' } };
+    }
+    if (!await db.getRecord(id)) return { statusCode: 404, body: { status: 'error', message: '文章不存在' } };
+    const result = await db.updateRecord(id, data);
+    return { statusCode: 200, body: result };
+}

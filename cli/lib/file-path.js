@@ -60,7 +60,7 @@ export function isLocalPath(input) {
  */
 export function resolveFilePath(input) {
     if (input.startsWith('file://')) {
-        return input.slice(7);
+        return fileURLToPath(input);
     }
     return path.resolve(input);
 }
@@ -117,7 +117,7 @@ export function getFileCategory(_fileType) {
  * @param {string} filePath absolute file path
  * @returns {string} work_dir/scrape/local/<hash>/data.json
  */
-export function getCachePath(filePath) {
+export function getCachePath(filePath, workDir) {
     const fileHash = generateFileHash(filePath);
-    return path.join(PROJECT_DIR, 'work_dir', 'scrape', 'local', fileHash, 'data.json');
+    return path.join(path.resolve(workDir || path.join(PROJECT_DIR, 'work_dir')), 'scrape', 'local', fileHash, 'data.json');
 }

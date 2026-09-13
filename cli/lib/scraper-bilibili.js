@@ -306,7 +306,7 @@ async function getVideoInfo(url, options = {}) {
         args.push('--cookies-from-browser', options.cookiesFromBrowser);
     }
     
-    console.log(`执行命令: ${ytdlpCmd} ${args.join(' ')}\n`);
+    console.error(`执行命令: ${ytdlpCmd} ${args.join(' ')}\n`);
     
     return new Promise((resolve, reject) => {
         const proc = spawn(ytdlpCmd, args, {
@@ -379,7 +379,7 @@ async function getSubtitles(url, videoId, options = {}) {
             args.push('--cookies-from-browser', options.cookiesFromBrowser);
         }
         
-        console.log(`获取字幕: ${ytdlpCmd} ${args.join(' ')}\n`);
+        console.error(`获取字幕: ${ytdlpCmd} ${args.join(' ')}\n`);
         
         await new Promise((resolve, reject) => {
             const proc = spawn(ytdlpCmd, args, {
@@ -390,7 +390,7 @@ async function getSubtitles(url, videoId, options = {}) {
             let stderr = '';
             
             proc.stdout.on('data', (data) => {
-                process.stdout.write(data);
+                process.stderr.write(data);
             });
             
             proc.stderr.on('data', (data) => {

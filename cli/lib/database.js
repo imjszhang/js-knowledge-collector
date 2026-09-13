@@ -150,7 +150,27 @@ export default class Database {
         return this.all(`SELECT ${select} FROM ${TABLE_NAME} ${order}`);
     }
 
-    async addRecord(data) {
+    addRecord(data) {
+        // Serialise writers on this connection and take SQLite's cross-process
+        // write lock before checking the source URL. Existing duplicate rows do
+        // not need a destructive migration to gain atomic insert deduplication.
+        const operation = async () => {
+            await this.run('BEGIN IMMEDIATE');
+            try {
+                const result = await this._addRecord(data);
+                await this.run('COMMIT');
+                return result;
+            } catch (error) {
+                await this.run('ROLLBACK');
+                throw error;
+            }
+        };
+        const result = (this._insertTail || Promise.resolve()).then(operation);
+        this._insertTail = result.catch(() => {});
+        return result;
+    }
+
+    async _addRecord(data) {
         const sourceUrl = data.source_url || '';
         if (sourceUrl) {
             const existing = await this.findBySourceUrl(sourceUrl);

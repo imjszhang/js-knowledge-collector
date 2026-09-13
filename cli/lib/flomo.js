@@ -11,8 +11,8 @@ import fs from 'node:fs/promises';
  * @param {string} content 要发送的内容
  * @returns {Promise<Object>} API 响应
  */
-export async function sendToFlomo(content) {
-    const apiUrl = process.env.FLOMO_API_URL || process.env.FLOMO_WEBHOOK_URL;
+export async function sendToFlomo(content, options = {}) {
+    const apiUrl = options.apiUrl || process.env.FLOMO_API_URL || process.env.FLOMO_WEBHOOK_URL;
     if (!apiUrl) throw new Error('FLOMO_API_URL / FLOMO_WEBHOOK_URL 环境变量均未设置');
     if (!content?.trim()) throw new Error('内容不能为空');
 
@@ -20,6 +20,7 @@ export async function sendToFlomo(content) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: content.trim() }),
+        signal: AbortSignal.timeout(30000),
     });
 
     const text = await response.text();
@@ -42,5 +43,5 @@ export async function sendFileToFlomo(filePath, options = {}) {
     let content = await fs.readFile(filePath, 'utf-8');
     if (options.prepend) content = options.prepend + content;
     if (options.append) content = content + options.append;
-    return sendToFlomo(content);
+    return sendToFlomo(content, options);
 }
