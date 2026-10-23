@@ -33,7 +33,7 @@ export function createKnowledgeService(config = resolveRuntimeConfig()) {
         finally { if (db) await db.close(); }
     };
     const list = async (query = {}) => {
-        if (query.source && !['wechat','xiaohongshu','zhihu_answer','zhihu_zhuanlan','zhihu','jike','x_com','reddit','bilibili','youtube','github','other'].includes(query.source)) throw new KnowledgeError('INVALID_INPUT', 'Unknown platform filter');
+        if (query.source && !['wechat','xiaohongshu','zhihu_answer','zhihu_zhuanlan','zhihu','jike','x_com','reddit','bilibili','youtube', 'wxchannels','github','other'].includes(query.source)) throw new KnowledgeError('INVALID_INPUT', 'Unknown platform filter');
         const result = await withDb(db => db.getArticles({ ...query, full: false, page: integer(query.page, 1, 1000000), perPage: integer(query.perPage, 20, 100) }));
         return { ...result, data: result.data.map(({ id, title, summary, source_url, created }) => ({ id, title, summary: (summary || '').slice(0, 1200), source_url, created })) };
     };

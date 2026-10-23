@@ -24,6 +24,7 @@ const SOURCE_MAP = {
     reddit: 'reddit.com',
     bilibili: 'bilibili.com',
     youtube: 'youtube.com',
+    wxchannels: 'channels.weixin.qq.com',
     github: 'github.com',
 };
 
@@ -265,6 +266,13 @@ export default class Database {
                 const placeholders = Object.values(SOURCE_MAP).map(() => 'source_url NOT LIKE ?');
                 conditions.push(`(${placeholders.join(' AND ')})`);
                 Object.values(SOURCE_MAP).forEach(v => params.push(`%${v}%`));
+                conditions.push('source_url NOT LIKE ?');
+                params.push('wxchannels:%');
+                conditions.push('source_url NOT LIKE ?');
+                params.push('%://weixin.qq.com/sph/%');
+            } else if (source === 'wxchannels') {
+                conditions.push('(source_url LIKE ? OR source_url LIKE ? OR source_url LIKE ?)');
+                params.push('%://channels.weixin.qq.com/%', 'wxchannels:%', '%://weixin.qq.com/sph/%');
             } else if (source === 'x_com') {
                 conditions.push('(source_url LIKE ? OR source_url LIKE ?)');
                 params.push('%x.com%', '%twitter.com%');
@@ -318,7 +326,7 @@ export default class Database {
         for (const { source_url } of sources) {
             let matched = false;
             for (const [key, pattern] of Object.entries(SOURCE_MAP)) {
-                if (source_url && source_url.includes(pattern)) {
+                if (source_url && (source_url.includes(pattern) || (key === 'wxchannels' && (source_url.startsWith('wxchannels:') || /^https?:\/\/weixin\.qq\.com\/sph\//.test(source_url))))) {
                     counts[key] = (counts[key] || 0) + 1;
                     matched = true;
                     break;

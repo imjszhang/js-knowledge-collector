@@ -21,7 +21,7 @@ const targetMessage = { message: 'Supply exactly one of url or path' };
 const queryFields = {
     page: z.number().int().min(1).default(1),
     perPage: z.number().int().min(1).max(100).default(20),
-    source: z.enum(['wechat', 'xiaohongshu', 'zhihu_answer', 'zhihu_zhuanlan', 'zhihu', 'jike', 'x_com', 'reddit', 'bilibili', 'youtube', 'github', 'other']).optional().describe('Known platform filter. Omit to include all platforms.'),
+    source: z.enum(['wechat', 'xiaohongshu', 'zhihu_answer', 'zhihu_zhuanlan', 'zhihu', 'jike', 'x_com', 'reddit', 'bilibili', 'youtube', 'wxchannels', 'github', 'other']).optional().describe('Known platform filter. Omit to include all platforms.'),
     sort: z.enum(['created', '-created', 'updated', '-updated', 'title', '-title']).default('-created'),
 };
 

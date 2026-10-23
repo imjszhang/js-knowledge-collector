@@ -112,6 +112,13 @@
             background: #FCD228;
         }
 
+        .video-cover { position: relative; background: #111; border-bottom: 3px solid #000; aspect-ratio: 16 / 9; }
+        .video-cover img { width: 100%; height: 100%; object-fit: cover; }
+        .video-play { position: absolute; inset: 0; display: grid; place-items: center; color: white; font-size: 36px; text-shadow: 0 2px 8px #000; pointer-events: none; }
+        .reading-card { border-top: 6px solid #FCD228; }
+        .reading-cover { float: right; width: 80px; height: 80px; object-fit: cover; margin: 0 0 12px 12px; border: 2px solid #000; }
+        .content-kind { font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+        .video-context { padding: 12px; margin-bottom: 16px; border: 2px solid #000; background: #fff9db; }
         .article-cover {
             width: 100%;
             height: 160px;
@@ -462,7 +469,7 @@
                 <span class="text-xl font-bold tracking-tight uppercase">Knowledge</span>
             </div>
             <div class="hidden md:flex items-center gap-4">
-                <span id="articleCount" class="font-mono text-sm bg-black text-brand-yellow px-3 py-1">0 篇文章</span>
+                <span id="articleCount" class="font-mono text-sm bg-black text-brand-yellow px-3 py-1">0 条内容</span>
             </div>
         </div>
     </nav>
@@ -473,13 +480,13 @@
         <!-- Header -->
         <section class="mb-8">
             <div class="bg-black text-brand-yellow inline-block px-4 py-1 border-2 border-black font-mono font-bold text-sm mb-4 shadow-[4px_4px_0px_0px_#FFFFFF] transform -rotate-1">
-                ARTICLE EXPLORER
+                KNOWLEDGE EXPLORER
             </div>
             <h1 class="text-4xl md:text-5xl font-black tracking-tight mb-4 leading-none uppercase">
                 知识库
             </h1>
             <p class="text-lg font-bold max-w-2xl border-l-4 border-black pl-4 bg-white/50 backdrop-blur-sm p-3">
-                浏览和探索收藏的优质文章与知识
+                浏览收藏的文章、视频与知识
             </p>
         </section>
 
@@ -497,6 +504,7 @@
                     <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="reddit">Reddit</button>
                     <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="bilibili">Bilibili</button>
                     <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="youtube">YouTube</button>
+                    <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="wxchannels">视频号</button>
                     <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="github">GitHub</button>
                     <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="other">其它</button>
                 </div>
@@ -567,6 +575,7 @@
             </div>
             <div class="modal-body">
                 <div id="tabSummary" class="tab-content active">
+                    <div id="videoContext" class="video-context hidden"></div>
                     <div id="modalSummary" class="markdown-content">暂无摘要</div>
                 </div>
                 <div id="tabAiAnalysis" class="tab-content">
@@ -581,7 +590,7 @@
                 </div>
                 <div id="tabMdSource" class="tab-content">
                     <div class="md-source-header">
-                        <span class="font-bold text-sm uppercase text-gray-500">Markdown 原文</span>
+                        <span id="sourceHeading" class="font-bold text-sm uppercase text-gray-500">Markdown 原文</span>
                         <button id="copyMdBtn" class="brutal-btn px-3 py-1 text-xs uppercase">复制</button>
                     </div>
                     <div id="mdSourceLoading" class="hidden flex flex-col items-center py-8">
@@ -723,39 +732,52 @@
             return text.slice(0, maxLength) + '...';
         }
 
-        // Create article card
+        function contentType(article) {
+            let url;
+            try { url = new URL(article.source_url); } catch { return 'article'; }
+            const host = url.hostname.toLowerCase();
+            const domain = name => host === name || host.endsWith('.' + name);
+            if (domain('channels.weixin.qq.com') || (host === 'weixin.qq.com' && url.pathname.startsWith('/sph/')) || url.protocol === 'wxchannels:') return 'wxchannels';
+            if (domain('youtu.be') || (domain('youtube.com') && /^\/(watch|shorts|live|embed)(\/|$)/.test(url.pathname))) return 'video';
+            if (domain('b23.tv') || (domain('bilibili.com') && /^\/(video|bangumi\/play)\//.test(url.pathname))) return 'video';
+            return 'article';
+        }
+
+        function escapeHtml(value) {
+            return String(value || '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+        }
+
+        function safeWebUrl(value) {
+            try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) ? url.href : ''; }
+            catch { return ''; }
+        }
+
+        // Reading cards lead with text; video cards lead with a widescreen cover.
         function createArticleCard(article) {
-            const platform = detectPlatform(article.source_url);
-            const card = document.createElement('div');
-            card.className = 'brutal-card overflow-hidden flex flex-col clickable-card';
-            
+            const type = contentType(article);
+            const video = type !== 'article';
+            const platform = type === 'wxchannels' ? { name: '视频号', color: '#07C160' } : detectPlatform(article.source_url);
+            const card = document.createElement('article');
+            card.className = 'brutal-card overflow-hidden flex flex-col clickable-card ' + (video ? 'video-card' : 'reading-card');
+            const cover = safeWebUrl(article.cover_url);
+            const source = safeWebUrl(article.source_url);
+            const image = cover ? `<img src="${escapeHtml(cover)}" alt="" loading="lazy" class="${video ? '' : 'reading-cover'}">` : '';
             card.innerHTML = `
-                ${article.cover_url 
-                    ? `<img src="${article.cover_url}" alt="${article.title}" class="article-cover" onerror="this.outerHTML='<div class=\\'article-cover-placeholder\\'><span class=\\'font-mono font-bold text-white text-2xl\\'>JS</span></div>'">` 
-                    : `<div class="article-cover-placeholder"><span class="font-mono font-bold text-white text-2xl">JS</span></div>`
-                }
+                ${video ? `<div class="video-cover">${image}${source ? `<a href="${escapeHtml(source)}" target="_blank" rel="noopener noreferrer" aria-label="观看视频" style="position:absolute;inset:0"></a>` : ''}<span class="video-play" aria-hidden="true">▶</span></div>` : ''}
                 <div class="p-4 flex flex-col flex-grow">
-                    <div class="flex items-center gap-2 mb-3">
-                        <span class="platform-badge" style="background-color: ${platform.color}; color: white; border-color: ${platform.color};">
-                            ${platform.name}
-                        </span>
+                    <div class="flex flex-wrap items-center gap-2 mb-3">
+                        <span class="content-kind">${video ? '视频' : '文章'}</span>
+                        <span class="platform-badge" style="background:${platform.color};color:white">${escapeHtml(platform.name)}</span>
                         <span class="text-xs font-mono opacity-70">${formatDate(article.created)}</span>
                     </div>
-                    <h3 class="font-bold text-lg mb-2 leading-tight line-clamp-2">${article.title || '无标题'}</h3>
-                    <p class="text-sm opacity-70 mb-4 flex-grow line-clamp-3">${truncateText(article.summary, 100) || '暂无摘要'}</p>
-                    <a href="${article.source_url}" target="_blank" rel="noopener noreferrer" 
-                       class="brutal-btn-primary px-4 py-2 text-sm uppercase text-center block card-read-btn"
-                       onclick="event.stopPropagation()">
-                        阅读原文
-                    </a>
-                </div>
-            `;
-            
-            // Click card to open modal
-            card.addEventListener('click', () => {
-                openModal(article);
-            });
-            
+                    <div>${video ? '' : image}<h3 class="font-bold text-lg mb-2 leading-tight line-clamp-2">${escapeHtml(article.title || '无标题')}</h3></div>
+                    <p class="text-sm opacity-70 mb-4 flex-grow line-clamp-3">${escapeHtml(truncateText(article.summary, video ? 100 : 180) || (video ? '暂无视频摘要' : '暂无摘要'))}</p>
+                    <button class="brutal-btn px-4 py-2 text-sm card-detail-btn mb-2">${video ? '查看视频笔记' : '查看文章'}</button>
+                    ${source ? `<a href="${escapeHtml(source)}" target="_blank" rel="noopener noreferrer" class="brutal-btn-primary px-4 py-2 text-sm text-center card-read-btn">${video ? '▶ 观看视频' : '阅读原文'}</a>` : '<span class="text-xs opacity-70">需在微信视频号中打开</span>'}
+                </div>`;
+            card.querySelectorAll('img').forEach(img => img.addEventListener('error', () => img.remove()));
+            card.querySelectorAll('a').forEach(link => link.addEventListener('click', event => event.stopPropagation()));
+            card.addEventListener('click', () => openModal(article));
             return card;
         }
 
@@ -778,7 +800,19 @@
             modalSummary.innerHTML = marked.parse(article.summary || '暂无摘要');
             modalDigest.innerHTML = marked.parse(article.digest || '暂无详细摘要');
             modalRecommend.innerHTML = marked.parse(article.recommend || '暂无推荐理由');
-            modalReadBtn.href = article.source_url;
+            const type = contentType(article);
+            const video = type !== 'article';
+            const source = safeWebUrl(article.source_url);
+            modalReadBtn.href = source || '#';
+            modalReadBtn.classList.toggle('hidden', !source);
+            modalReadBtn.textContent = video ? '▶ 观看视频' : '阅读原文';
+            if (type === 'wxchannels') modalPlatform.textContent = '视频号';
+            document.querySelector('[data-tab="summary"]').textContent = video ? '视频摘要' : '摘要';
+            document.querySelector('[data-tab="md-source"]').textContent = video ? '视频文本' : 'MD原文';
+            document.getElementById('sourceHeading').textContent = video ? '已采集的视频文本（可能仅含简介）' : 'Markdown 原文';
+            const context = document.getElementById('videoContext');
+            context.classList.toggle('hidden', !video);
+            context.textContent = type === 'wxchannels' ? '视频号内容：通过原链接观看，部分内容需要在微信中打开。下方是已采集的摘要与文本。' : '通过“观看视频”打开来源平台。这里展示视频摘要与已采集文本，不代表已下载视频或完整字幕。';
 
             document.getElementById('modalMdSource').textContent = '';
             document.getElementById('mdSourceLoading').classList.add('hidden');
@@ -816,16 +850,19 @@
 
             try {
                 const response = await fetch(`${API_BASE}/articles/${id}.json`);
+                if (!response.ok) throw new Error('加载失败');
                 const data = await response.json();
                 const content = data?.data?.content || data?.content || '';
+                if (currentArticle?.id !== id) return;
                 articleContentCache = content;
                 preEl.textContent = content || '暂无原文内容';
             } catch (error) {
                 console.error('Error fetching article content:', error);
+                if (currentArticle?.id !== id) return;
                 preEl.textContent = '加载失败，请重试';
                 articleContentCache = null;
             } finally {
-                loadingEl.classList.add('hidden');
+                if (currentArticle?.id === id) loadingEl.classList.add('hidden');
             }
         }
 
@@ -876,7 +913,7 @@
                     currentPage = data.page;
                     totalPages = data.totalPages;
                     
-                    articleCount.textContent = `${data.totalItems} 篇文章`;
+                    articleCount.textContent = `${data.totalItems} 条内容`;
                     
                     if (data.data && data.data.length > 0) {
                         renderArticles(data.data);

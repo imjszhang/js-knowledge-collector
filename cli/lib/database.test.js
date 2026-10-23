@@ -82,3 +82,16 @@ test('concurrent connections and calls deduplicate inserts atomically', async ()
         } finally { await second.close(); }
     });
 });
+
+test('video channel filters and statistics separate video channels from WeChat articles', async () => {
+    await withTempDb(async db => {
+        await db.addRecord({ title: '公众号', source_url: 'https://mp.weixin.qq.com/s/article' });
+        await db.addRecord({ title: '视频号链接', source_url: 'https://channels.weixin.qq.com/web/pages/feed?id=1' });
+        await db.addRecord({ title: '视频号标识', source_url: 'wxchannels:123' });
+        await db.addRecord({ title: '分享链接', source_url: 'https://weixin.qq.com/sph/ABC' });
+        assert.equal((await db.getArticles({ source: 'wxchannels' })).totalItems, 3);
+        assert.equal((await db.getArticles({ source: 'wechat' })).totalItems, 1);
+        assert.equal((await db.getArticles({ source: 'other' })).totalItems, 0);
+        assert.equal((await db.getStats()).sources.wxchannels, 3);
+    });
+});
