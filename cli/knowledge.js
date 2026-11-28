@@ -10,7 +10,8 @@ import { createOperationExecutor, errorEnvelope, operationSchemas } from '../mcp
 const HELP = `Usage: knowledge <command> [arguments] [--config FILE]
 
 Commands: collect, search, list, get, stats, export, delete, doctor,
-          enqueue, job-status
+          enqueue, enqueue-many, job-status, queue-status, queue-list,
+          queue-update, queue-cancel, queue-review, batch-status, batch-list
 
 Supply a JSON object with --json '{...}', or use kebab-case flags:
   knowledge collect /absolute/article.md --no-summary
@@ -19,6 +20,7 @@ Supply a JSON object with --json '{...}', or use kebab-case flags:
   knowledge get ARTICLE_ID --content-offset 0 --content-limit 20000
   knowledge export --ids ID1,ID2 --format md --output-dir /absolute/export
   knowledge enqueue --json '{"url":"https://example.com","noSummary":true}'
+  knowledge enqueue https://example.com/video --video
   knowledge job-status JOB_ID
 
 Global configuration: --config FILE, --data-dir DIR, --db-path FILE, --remote URL
@@ -28,8 +30,8 @@ operation flags or positional arguments. See mcp/README.md for the contract.
 `;
 
 const inputError = message => Object.assign(new Error(message), { code: 'INVALID_INPUT' });
-const booleans = new Set(['noSummary', 'force', 'forceSummary', 'downloadMedia', 'useBrowser', 'flomo', 'priority']);
-const numbers = new Set(['page', 'perPage', 'contentOffset', 'contentLimit', 'maxAttempts']);
+const booleans = new Set(['noSummary', 'force', 'forceSummary', 'downloadMedia', 'useBrowser', 'flomo', 'priority', 'autoTags', 'video']);
+const numbers = new Set(['page', 'perPage', 'contentOffset', 'contentLimit', 'maxAttempts', 'limit']);
 const configKeys = { config: 'configPath', dataDir: 'dataDir', dbPath: 'dbPath', remote: 'remote' };
 
 export function parseKnowledgeArgs(argv) {
@@ -80,7 +82,7 @@ export function parseKnowledgeArgs(argv) {
         let key;
         if (operation === 'collect' || operation === 'enqueue') key = /^https?:\/\//i.test(positionals[0]) ? 'url' : 'path';
         else if (operation === 'search') key = 'keyword';
-        else if (['get', 'delete', 'job_status'].includes(operation)) key = 'id';
+        else if (['get', 'delete', 'job_status', 'batch_status', 'queue_cancel', 'queue_review'].includes(operation)) key = 'id';
         else throw inputError(`${operation} does not accept a positional argument`);
         if (key in input) throw inputError(`${key} was supplied twice`);
         input[key] = positionals[0];
@@ -98,7 +100,9 @@ export async function main(argv = process.argv.slice(2)) {
             process.stdout.write(HELP);
             return;
         }
+        parsed.input = operationSchemas[parsed.operation].parse(parsed.input);
         if (parsed.input.path) parsed.input.path = path.resolve(parsed.input.path);
+        if (parsed.input.items) parsed.input.items = parsed.input.items.map(item => item.path ? { ...item, path: path.resolve(item.path) } : item);
         const execute = createOperationExecutor(resolveRuntimeConfig(parsed.config));
         result = await execute(parsed.operation, parsed.input);
     } catch (error) {

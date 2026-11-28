@@ -28,6 +28,14 @@ node /absolute/js-knowledge-collector/mcp/server.js --config /absolute/config.js
 | `knowledge_export` | `ids` 可选；`format` 为 `md` / `json` / `prism`；`outputDir` 可选 | 写入导出文件并返回实际绝对路径；省略 `ids` 导出全部 |
 | `knowledge_delete` | `id` | 删除明确指定的一篇文章 |
 | `knowledge_enqueue` | 与 collect 相同，另加可选 `maxAttempts` 和 `priority` | 持久化提交任务，返回任务 ID 与 worker 可用性；不会启动 worker |
+| `knowledge_enqueue_many` | `items`、稳定 `requestId`；可选 `source`、`maxAttempts` | 原子批量入队；同请求重放返回原任务，改变内容会冲突 |
+| `knowledge_queue_status` | 无 | 队列计数和批次状态；不触发执行 |
+| `knowledge_queue_list` | `status`、`page`、`perPage` 可选 | 分页查看任务及保留的标签/备注 |
+| `knowledge_queue_update` | `id`、`changes` | 修改未冻结的 pending/retry_wait 任务选项，不能换目标 |
+| `knowledge_queue_cancel` | `id`，可选 `reason` | 取消未冻结的任务，保留历史和文章 |
+| `knowledge_queue_review` | `id`、`action:retry/cancel`、`reason`；可选 `flomo` | 人工处置 needs_review；重试默认关闭 Flomo |
+| `knowledge_batch_list` | `limit` 可选 | 查看批次历史 |
+| `knowledge_batch_status` | `id` | 查看冻结的本轮项目与结果 |
 | `knowledge_job_status` | `id` | 查询任务阶段、重试、结果、错误以及 worker 状态 |
 | `knowledge_doctor` | 无 | 检查配置、数据库、可选依赖和 worker；浏览器连接明确标为未探测 |
 
@@ -55,7 +63,7 @@ MCP 同时返回 `structuredContent` 和内容相同的 JSON 文本，以兼容�
 
 参数不符合 MCP schema 时，SDK 在业务处理前返回 `isError: true` 的校验错误文本；不会发生采集或写入。协议级别的未知方法等错误由 SDK 处理。错误码示例包括 `INVALID_INPUT`、`CONFIG_INVALID`、`NOT_FOUND`、`STORE_UNAVAILABLE`、`COLLECT_FAILED`、`EXPORT_FAILED`；是否可重试以 `retryable` 为准。
 
-后台入队返回 `{job,deduplicated,worker,message}`，状态查询返回 `{job,worker}`。`job.status` 为 `pending`、`running`、`retry_wait`、`succeeded` 或 `failed`。没有活跃 worker 时，结果会明确提示启动 worker；入队成功不代表文章已入库。
+后台入队返回 `{job,deduplicated,worker,message,mode,schedule}`，批量回执另含 `jobs`、`requestId`、`replayed`、计数。状态查询返回 `{job,worker}`。`job.status` 为 `pending`、`running`、`retry_wait`、`succeeded`、`failed`、`needs_review` 或 `cancelled`。scheduled 模式由下一批处理，worker 空闲正常；continuous 模式无心跳时才提示启动 worker。入队成功不代表文章已入库。队列参数支持 `tags`、`note`、`autoTags`；这些元数据在队列/批次中保留，不改写文章正文。
 
 ## JSON CLI
 
@@ -88,3 +96,9 @@ node --test build/plugin.test.js
 插件测试会在仓库外构建包、运行 `npm ci` 安装依赖、通过 launcher 连接 MCP，并替换安装包验证数据保留。它也验证浏览器依赖不可用时的查询与本地采集，以及命令行可执行入口。这个测试需要可用的 npm registry 或完整依赖缓存。
 
 SDK v1 使用官方 [`McpServer` / stdio API](https://ts.sdk.modelcontextprotocol.io/server) 和 [`Client` / `StdioClientTransport`](https://ts.sdk.modelcontextprotocol.io/client)。
+
+视频接入启用后，常见视频链接自动转交 archive，其他视频 URL 可传 `video:true`。推荐 `enqueue`；直接 `collect` 在准备未完成时返回 `VIDEO_PENDING`，不代表入库成功。`job-status` 的 `videoTask` 与 `stage:waiting_video` 表示等待后续批次，不消耗失败重试额度。详见 [视频采集](../VIDEO-COLLECTION.md)。
+
+视频转写完成后，`job-status` 的 `result.videoArchive` 保留归档与转写来源，匹配的 `videoTask.status` 显示 `succeeded`；旧记录依据完成结果读取当前状态，历史批次等待快照保持不变。通知不能用最初的 `queued` 覆盖已保存的成功结果。
+
+队列结果的 `flomoStatus:sent` 要求 HTTP 2xx 且 Flomo 业务码 `code:0`，对应 `result.flomoReceipt` 保留 `httpStatus/code/receivedAt` 及可用的 `message/memoId`。它不包含完整 API 响应或令牌。非零业务码、无效响应和发送结果未知均不自动重发；先核对原推送再决定恢复操作。

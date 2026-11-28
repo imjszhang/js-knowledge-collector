@@ -18,6 +18,40 @@ const serverPath = path.join(root, 'mcp', 'server.js');
 const cliPath = path.join(root, 'cli', 'knowledge.js');
 const childEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(KNOWLEDGE_|REMOTE_DB_|LLM_|FLOMO_|DB_PATH$)/.test(key)));
 
+test('scheduled bulk intake stays queued, supports editing, and freezes completed results through CLI and MCP', async t => {
+    const f = await fixture(t);
+    const conf = JSON.parse(await fs.readFile(f.configPath, 'utf8'));
+    await fs.writeFile(f.configPath, JSON.stringify({ ...conf, worker: { mode: 'scheduled' }, schedule: { enabled: false } }));
+    const { client } = await connect(t, f);
+    const request = { requestId: 'message-1', items: [{ path: f.articlePath, noSummary: true, tags: ['test'], note: 'preserve' }] };
+    const submitted = await call(client, 'knowledge_enqueue_many', request);
+    const jobId = submitted.jobs[0].job.id;
+    assert.equal(submitted.jobs[0].job.status, 'pending');
+    assert.equal(submitted.mode, 'scheduled');
+    assert.equal((await call(client, 'knowledge_queue_status')).counts.pending, 1);
+    assert.equal((await call(client, 'knowledge_list')).totalItems, 0);
+    await call(client, 'knowledge_queue_update', { id: jobId, changes: { note: 'reviewed', priority: true } });
+    const queued = await call(client, 'knowledge_queue_list', { status: 'pending' });
+    assert.equal(queued.data[0].input.note, 'reviewed');
+    const batchProcess = await execFileAsync(process.execPath, [path.join(root, 'cli/batch.js'), '--config', f.configPath], { cwd: f.directory, env: childEnv() });
+    const batch = JSON.parse(batchProcess.stdout).data.batch;
+    assert.equal(batch.status, 'completed');
+    assert.equal(batch.stats.succeeded, 1);
+    const replay = await call(client, 'knowledge_enqueue_many', request);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.jobs[0].job.id, jobId);
+    assert.equal((await call(client, 'knowledge_batch_status', { id: batch.id })).batch.items[0].job.input.note, 'reviewed');
+    assert.equal((await call(client, 'knowledge_queue_status')).counts.pending, 0);
+    assert.equal((await call(client, 'knowledge_list')).totalItems, 1);
+    await assert.rejects(execFileAsync(process.execPath, [path.join(root, 'cli/worker.js'), '--config', f.configPath, '--once'], { env: childEnv() }), /Scheduled mode/);
+    for (const items of [{}, [null], [{ path: 123 }]]) {
+        await assert.rejects(execFileAsync(process.execPath, [cliPath, 'enqueue-many', '--json', JSON.stringify({ items, requestId: 'invalid' }), '--config', f.configPath], { env: childEnv() }), error => {
+            assert.equal(JSON.parse(error.stdout).error.code, 'INVALID_INPUT');
+            return true;
+        });
+    }
+});
+
 async function fixture(t) {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'knowledge MCP 中文 '));
     t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -58,9 +92,11 @@ test('stdio SDK client discovers tools and completes the knowledge lifecycle fro
     const { tools } = await client.listTools();
     const names = tools.map(tool => tool.name).sort();
     assert.deepEqual(names, [
+        'knowledge_batch_list', 'knowledge_batch_status',
         'knowledge_collect', 'knowledge_delete', 'knowledge_doctor', 'knowledge_enqueue', 'knowledge_export',
-        'knowledge_get', 'knowledge_job_status', 'knowledge_list', 'knowledge_search', 'knowledge_stats',
-    ]);
+        'knowledge_enqueue_many', 'knowledge_get', 'knowledge_job_status', 'knowledge_list', 'knowledge_queue_status', 'knowledge_search', 'knowledge_stats',
+        'knowledge_queue_list', 'knowledge_queue_update', 'knowledge_queue_cancel', 'knowledge_queue_review',
+    ].sort());
     assert.equal(tools.find(tool => tool.name === 'knowledge_delete').annotations.destructiveHint, true);
     assert.equal(tools.find(tool => tool.name === 'knowledge_search').annotations.readOnlyHint, true);
     assert.equal(tools.find(tool => tool.name === 'knowledge_collect').annotations.openWorldHint, true);

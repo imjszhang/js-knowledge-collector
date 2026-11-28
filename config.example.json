@@ -1,6 +1,9 @@
 {
   "dataDir": "~/.js-knowledge-collector",
+  "videoArchive": { "enabled": false, "repoPath": "/absolute/path/to/yt-study-archive", "timeoutMs": 15000, "language": "auto" },
   "remote": { "enabled": false },
   "llm": { "baseURL": "https://api.openai.com/v1", "model": "gpt-4.1-mini" },
-  "worker": { "pollMs": 1000, "leaseMs": 30000, "maxAttempts": 3, "retryBaseMs": 2000 }
+  "flomo": { "defaultEnabled": false },
+  "worker": { "mode": "scheduled", "pollMs": 1000, "leaseMs": 30000, "maxAttempts": 3, "retryBaseMs": 2000 },
+  "schedule": { "enabled": false, "notify": false, "intervalMinutes": 30, "timeZone": "Asia/Shanghai", "batchLimit": 100 }
 }

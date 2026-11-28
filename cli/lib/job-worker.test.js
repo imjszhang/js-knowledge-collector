@@ -26,6 +26,10 @@ test('idle worker once exits without loading the collection service', async (t) 
 
 test('default worker actually collects a local file into the configured knowledge database', async (t) => {
     const { config, store } = await fixture(t);
+    // This integration test cold-loads the real collector and its dependencies.
+    // Use the production lease; the slow-collector test below exercises renewal
+    // with a deliberately short lease and an injected asynchronous collector.
+    config.worker.leaseMs = 30000;
     const directory = path.dirname(config.jobsDbPath);
     Object.assign(config, { dataDir: directory, dbPath: path.join(directory, 'knowledge.db'),
         workDir: path.join(directory, 'work'), exportDir: path.join(directory, 'exports'), remote: { enabled: false }, llm: {} });
@@ -43,12 +47,15 @@ test('default worker actually collects a local file into the configured knowledg
 
 test('worker keeps a slow collection leased and exposes live worker status', async (t) => {
     const { config, store } = await fixture(t);
+    // Allow parallel test processes to cold-load without expiring the lease
+    // before the first heartbeat; still wait through more than two leases.
+    config.worker.leaseMs = 1500;
     const { job } = await store.enqueue({ path: '/tmp/test.md', noSummary: true });
     const report = await runWorker({ config, once: true, collect: async (input) => {
         assert.equal(input.noSummary, true);
         assert.equal(input.flomo, false);
         assert.equal((await store.workerStatus()).running, true);
-        await delay(650);
+        await delay(3200);
         assert.equal(await store.claim({ workerId: 'intruder', leaseMs: 300 }), null);
         return { record_id: 'article', warnings: [] };
     } });
@@ -253,4 +260,26 @@ test('worker executable from another cwd collects, summarizes, sends Flomo, and 
     assert.equal(finished.result.summaryStatus, 'complete');
     assert.equal(finished.flomoStatus, 'sent');
     assert.equal((await store.workerStatus()).running, false);
+});
+
+test('continuous video polling has a durable delay and preserves a sanitized task reference', async t => {
+    const { config, store } = await fixture(t);
+    config.worker.leaseMs = 30000;
+    config.llm = { apiKey: 'private-provider-key' };
+    const { job } = await store.enqueue({ url: 'https://example.com/video-poll', video: true, flomo: true });
+    const start = Date.now();
+    const report = await runWorker({ config, once: true, collect: async () => {
+        throw Object.assign(new Error('Waiting'), { code: 'VIDEO_PENDING', videoTask: {
+            taskId: 'poll-task', status: 'waiting', detail: 'private-provider-key',
+        } });
+    }, sendFlomo: async () => { throw new Error('Must not send before transcript'); } });
+    assert.equal(report.waiting, 1);
+    assert.equal(report.failed, 0);
+    assert.equal(report.retrying, 0);
+    const waiting = await store.get(job.id);
+    assert.equal(waiting.attempts, 0);
+    assert.ok(waiting.availableAt >= start + 60000);
+    assert.equal(waiting.videoTask.detail, '[REDACTED]');
+    assert.equal(waiting.error, null);
+    assert.equal((await runWorker({ config, once: true })).processed, 0);
 });

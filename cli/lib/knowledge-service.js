@@ -48,7 +48,7 @@ export function createKnowledgeService(config = resolveRuntimeConfig()) {
                 const { collect } = await import('./collector.js');
                 return await collect(input.url || input.path, {
                     ...input, dbPath: config.dbPath, remote: config.remote, workDir: config.workDir,
-                    llm: config.llm, flomoApiUrl: config.flomo?.apiUrl, browser: config.browser,
+                    llm: config.llm, flomoApiUrl: config.flomo?.apiUrl, browser: config.browser, videoArchive: config.videoArchive,
                 });
             } catch (e) { throw normalizeKnowledgeError(redactError(e, config), 'COLLECT_FAILED'); }
         },
@@ -86,8 +86,8 @@ export function createKnowledgeService(config = resolveRuntimeConfig()) {
             if (!body) throw new KnowledgeError('SUMMARY_MISSING', 'Article has no summary to send');
             if (!config.flomo?.apiUrl) throw new KnowledgeError('CONFIG_INVALID', 'Flomo API URL is not configured');
             const { sendToFlomo } = await import('./flomo.js');
-            await sendToFlomo(`#概要\n\n${body}`, { apiUrl: config.flomo.apiUrl });
-            return { sentToFlomo: true };
+            const delivery = await sendToFlomo(`#概要\n\n${body}`, { apiUrl: config.flomo.apiUrl });
+            return sanitize({ sentToFlomo: true, flomoReceipt: delivery.receipt });
         },
         async doctor() {
             let store;
@@ -96,13 +96,17 @@ export function createKnowledgeService(config = resolveRuntimeConfig()) {
             let browserInstalled = false;
             try { createRequire(import.meta.url).resolve(config.browser?.modulePath || process.env.JS_EYES_MODULE_PATH || '@js-eyes/client-sdk'); browserInstalled = true; } catch {}
             let worker = { running: false };
+            let queue = null;
             if (fs.existsSync(config.jobsDbPath)) {
                 const { JobStore } = await import('./job-store.js'); const jobs = new JobStore(config.jobsDbPath);
-                try { await jobs.connect(); worker = await jobs.workerStatus(); } finally { await jobs.close(); }
+                try { await jobs.connect(); worker = await jobs.workerStatus(); queue = await jobs.queueStatus(); } finally { await jobs.close(); }
             }
             return sanitize({ store, paths: { dataDir: config.dataDir, dbPath: config.dbPath, workDir: config.workDir, exportDir: config.exportDir, jobsDbPath: config.jobsDbPath },
                 llm: { configured: !!(config.llm?.apiKey && config.llm?.baseURL), model: config.llm?.model || null },
-                browser: { installed: browserInstalled, connection: 'not_checked' }, flomo: { configured: !!config.flomo?.apiUrl }, worker });
+                videoArchive: { enabled: !!config.videoArchive?.enabled, repoPath: config.videoArchive?.repoPath || null, workerHealth: 'not_checked' },
+                browser: { installed: browserInstalled, connection: 'not_checked' }, flomo: { configured: !!config.flomo?.apiUrl }, worker,
+                queue, processing: { mode: config.worker?.mode || 'continuous', schedule: config.schedule,
+                    idleWorkerExpected: config.worker?.mode === 'scheduled', schedulerHealth: 'not_checked' } });
         },
     };
     return service;

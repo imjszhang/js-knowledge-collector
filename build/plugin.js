@@ -31,7 +31,7 @@ export async function buildPlugin({ outputDir = path.join(root, 'dist') } = {}) 
             return !stat.isSymbolicLink() && (stat.isDirectory() || /\.(?:mjs|md|json)$/.test(source));
         },
     });
-    for (const entry of ['README.md', 'config.example.json']) {
+    for (const entry of ['README.md', 'MIGRATION.md', 'VIDEO-COLLECTION.md', 'config.example.json']) {
         await fs.copyFile(path.join(root, entry), path.join(target, entry));
     }
     const runtime = path.join(target, 'runtime');
@@ -49,6 +49,12 @@ export async function buildPlugin({ outputDir = path.join(root, 'dist') } = {}) 
             },
         });
     }
+    // The business scheduler belongs to the deployed source project, with its
+    // machine component binding. The portable MCP plugin does not include it.
+    const manifestPath = path.join(runtime, 'package.json');
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    delete manifest.scripts.longrun;
+    await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     return target;
 }
 

@@ -20,6 +20,53 @@ function pause(ms, signal) {
     });
 }
 
+/** Shared one-attempt execution for continuous and finite-batch consumers. */
+export async function processClaimedJob({ store, job, workerId, collect, sendFlomo, getService, sanitize,
+    ensureOwnership, retryBaseMs = 2000, videoPollMs = 60000 }) {
+    try {
+        let result = job.result;
+        if (!result) {
+            const collector = collect || ((input) => getService().then(instance => instance.collect(input)));
+            result = sanitize(await collector({ ...job.input, ...(job.videoTask ? { videoTask: job.videoTask } : {}), flomo: false }));
+            if (!result || result.ok === false) {
+                throw Object.assign(new Error(result?.error?.message || 'Collection returned no successful result.'), result?.error || {});
+            }
+            await ensureOwnership(store.checkpoint(job.id, workerId, result));
+        }
+        let flomoStatus = job.input.flomo ? 'pending' : 'skipped';
+        if (job.input.flomo && result.existed) {
+            flomoStatus = 'skipped';
+            result = { ...result, warnings: [...(result.warnings || []), {
+                code: 'FLOMO_DUPLICATE_SKIPPED', message: 'Article already exists; duplicate Flomo delivery was skipped.',
+            }] };
+        } else if (job.input.flomo) {
+            await ensureOwnership(store.markFlomoSending(job.id, workerId));
+            try {
+                const sender = sendFlomo || (input => getService().then(instance => instance.sendFlomo(input)));
+                const delivery = await sender({ id: result.record_id || result.id });
+                result = { ...result, ...delivery };
+                flomoStatus = 'sent';
+            } catch (error) {
+                const definiteFailure = ['NOT_FOUND', 'SUMMARY_MISSING', 'CONFIG_INVALID'].includes(error?.code);
+                flomoStatus = definiteFailure ? 'failed' : 'uncertain';
+                result = { ...result, warnings: [...(result.warnings || []), {
+                    code: definiteFailure ? 'FLOMO_SEND_FAILED' : 'FLOMO_SEND_UNCERTAIN',
+                    message: definiteFailure ? String(error.message) : `${error?.message || error} Automatic resend is disabled; check Flomo before sending again.`,
+                }] };
+            }
+        }
+        result = sanitize({ ...result, flomoStatus });
+        await ensureOwnership(store.succeed(job.id, workerId, result, flomoStatus));
+        return 'succeeded';
+    } catch (error) {
+        if (error?.code === 'VIDEO_PENDING' && error.videoTask?.taskId) {
+            await ensureOwnership(store.deferVideo(job.id, workerId, sanitize(error.videoTask), { delayMs: videoPollMs }));
+            return 'waiting_video';
+        }
+        return store.fail(job.id, workerId, sanitize(errorInfo(error)), { retryBaseMs });
+    }
+}
+
 /**
  * One collection at a time per worker. Abort drains the active job, then exits.
  * `once` claims at most one ready job; retry_wait remains durable for a later run.
@@ -27,6 +74,7 @@ function pause(ms, signal) {
  */
 export async function runWorker({ config, once = false, signal, collect, sendFlomo } = {}) {
     if (!config?.jobsDbPath) throw new Error('Worker requires config.jobsDbPath.');
+    if (config.worker?.mode === 'scheduled') throw Object.assign(new Error('Scheduled mode requires process-batch; a continuous worker would bypass the configured cadence.'), { code: 'WORKER_MODE_SCHEDULED' });
     const sanitize = createRedactor(config);
     const worker = { pollMs: 1000, leaseMs: 30000, maxAttempts: 3, retryBaseMs: 2000, ...config.worker };
     for (const name of ['pollMs', 'leaseMs', 'retryBaseMs']) {
@@ -35,7 +83,7 @@ export async function runWorker({ config, once = false, signal, collect, sendFlo
     const store = await new JobStore(config.jobsDbPath).connect();
     const workerId = `${os.hostname()}:${process.pid}:${randomUUID()}`;
     const identity = { id: workerId, hostname: os.hostname(), leaseMs: worker.leaseMs };
-    const report = { workerId, processed: 0, succeeded: 0, failed: 0, retrying: 0, leaseLost: 0 };
+    const report = { workerId, processed: 0, succeeded: 0, failed: 0, retrying: 0, waiting: 0, leaseLost: 0 };
     let active = null;
     let heartbeatError = null;
     let heartbeatTail = Promise.resolve();
@@ -79,45 +127,10 @@ export async function runWorker({ config, once = false, signal, collect, sendFlo
             active = job;
             report.processed++;
             try {
-                let result = job.result;
-                if (!result) {
-                    const collector = collect || ((input) => getService().then((instance) => instance.collect(input)));
-                    // Flomo runs separately after a durable collection checkpoint.
-                    result = sanitize(await collector({ ...job.input, flomo: false }));
-                    if (!result || result.ok === false) {
-                        throw Object.assign(new Error(result?.error?.message || 'Collection returned no successful result.'), result?.error || {});
-                    }
-                    await ensureOwnership(store.checkpoint(job.id, workerId, result));
-                }
-                let flomoStatus = job.input.flomo ? 'pending' : 'skipped';
-                if (job.input.flomo && result.existed) {
-                    flomoStatus = 'skipped';
-                    result = { ...result, warnings: [...(result.warnings || []), {
-                        code: 'FLOMO_DUPLICATE_SKIPPED', message: 'Article already exists; duplicate Flomo delivery was skipped.',
-                    }] };
-                } else if (job.input.flomo) {
-                    await ensureOwnership(store.markFlomoSending(job.id, workerId));
-                    try {
-                        const sender = sendFlomo || ((input) => getService().then((instance) => instance.sendFlomo(input)));
-                        const delivery = await sender({ id: result.record_id || result.id });
-                        result = { ...result, ...delivery };
-                        flomoStatus = 'sent';
-                    } catch (error) {
-                        // No retry after delivery starts: a transport error can follow a successful POST.
-                        const definiteFailure = ['NOT_FOUND', 'SUMMARY_MISSING', 'CONFIG_INVALID'].includes(error?.code);
-                        flomoStatus = definiteFailure ? 'failed' : 'uncertain';
-                        result = { ...result, warnings: [...(result.warnings || []), {
-                            code: definiteFailure ? 'FLOMO_SEND_FAILED' : 'FLOMO_SEND_UNCERTAIN',
-                            message: definiteFailure ? String(error.message) : `${error?.message || error} Automatic resend is disabled; check Flomo before sending again.`,
-                        }] };
-                    }
-                }
-                result = sanitize({ ...result, flomoStatus });
-                await ensureOwnership(store.succeed(job.id, workerId, result, flomoStatus));
-                report.succeeded++;
-            } catch (error) {
-                const status = await store.fail(job.id, workerId, sanitize(errorInfo(error)), { retryBaseMs: worker.retryBaseMs });
-                if (status === 'retry_wait') report.retrying++;
+                const status = await processClaimedJob({ store, job, workerId, collect, sendFlomo, getService,
+                    sanitize, ensureOwnership, retryBaseMs: worker.retryBaseMs });
+                if (status === 'waiting_video') report.waiting++;
+                else if (status === 'retry_wait') report.retrying++;
                 else if (status === 'failed') report.failed++;
                 else if (status === 'succeeded') report.succeeded++;
                 else report.leaseLost++;

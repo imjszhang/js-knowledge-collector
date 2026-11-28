@@ -48,3 +48,34 @@ test('legacy proxy and browser environment variables override file configuration
     assert.throws(() => resolveRuntimeConfig({ configPath, remote: { baseUrl: 'file:///tmp/db' } }, {}), { code: 'CONFIG_INVALID' });
     assert.throws(() => resolveRuntimeConfig({ configPath, browser: 'wrong' }, {}), { code: 'CONFIG_INVALID' });
 });
+
+test('scheduled collection validates cadence and rejects continuous consumption configuration', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kc-schedule-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const configPath = path.join(dir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ worker: { mode: 'scheduled' }, schedule: { enabled: true, intervalMinutes: 30 } }));
+    const config = resolveRuntimeConfig({ configPath }, {});
+    assert.equal(config.worker.mode, 'scheduled');
+    assert.equal(config.schedule.intervalMinutes, 30);
+    assert.throws(() => resolveRuntimeConfig({ configPath, schedule: { intervalMinutes: 0 } }, {}), { code: 'CONFIG_INVALID' });
+    assert.throws(() => resolveRuntimeConfig({ configPath, schedule: { timeZone: 'invalid-zone' } }, {}), { code: 'CONFIG_INVALID' });
+    assert.throws(() => resolveRuntimeConfig({ configPath, worker: { mode: 'continuous' } }, {}), { code: 'CONFIG_INVALID' });
+});
+
+test('video archive configuration resolves paths and validates without altering 30 minute cadence', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kc-video-config-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const configPath = path.join(dir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ videoArchive: { enabled: true, repoPath: '../archive', dataDir: 'videos', configPath: 'archive.json' }, worker: { mode: 'scheduled' }, schedule: { enabled: true } }));
+    const config = resolveRuntimeConfig({ configPath }, {});
+    assert.equal(config.videoArchive.repoPath, path.resolve(dir, '../archive'));
+    assert.equal(config.videoArchive.dataDir, path.join(dir, 'videos'));
+    assert.equal(config.videoArchive.timeoutMs, 15000);
+    assert.equal(config.videoArchive.language, 'auto');
+    assert.equal(config.videoArchive.configPath, path.join(dir, 'archive.json'));
+    assert.throws(() => resolveRuntimeConfig({ configPath, videoArchive: { language: 'invalid language' } }, {}), { code: 'CONFIG_INVALID' });
+    assert.equal(config.schedule.intervalMinutes, 30);
+    assert.throws(() => resolveRuntimeConfig({ configPath, videoArchive: { repoPath: '' } }, {}), { code: 'CONFIG_INVALID' });
+    assert.throws(() => resolveRuntimeConfig({ configPath, videoArchive: { enabled: 'yes' } }, {}), { code: 'CONFIG_INVALID' });
+    assert.throws(() => resolveRuntimeConfig({ configPath, videoArchive: { timeoutMs: 0 } }, {}), { code: 'CONFIG_INVALID' });
+});

@@ -1,0 +1,4 @@
+interface:
+  display_name: "JS Project Agent"
+  short_description: "为项目建立 Project Agent，设计长期任务，维护运行进度、人工审核与后续调整。"
+  default_prompt: "使用 $js-superagent-skill 为这个项目设计并维护长期任务，先检查已有规则、任务与运行状态。"

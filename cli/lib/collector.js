@@ -4,6 +4,9 @@
  * path and service configuration without changing process.env.
  */
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { isVideoInput, prepareVideo } from './video-archive.js';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { scrape, detectRuleName, resolveScrapePaths, downloadMediaForData, needsMediaDownload } from './scraper.js';
@@ -146,12 +149,52 @@ async function finishCollection(url, scrapeResult, scrapeOutputPath, cacheHit, o
         status: 'success', url, title: assembled.title, record_id: persisted.record_id,
         scrapeOutputPath, summaryDir: summaryResult?.summaryDir || null,
         hasSummary: !!assembled.summary, summaryStatus, summaryError,
+        ...(scrapeResult.data.video_archive ? { videoArchive: scrapeResult.data.video_archive } : {}),
         cacheHit, existed, updated, warnings: redact(warnings, options), sentToFlomo, flomoError,
     };
 }
 
+/** Import the complete transcript through the same summary/persistence pipeline as articles. */
+async function collectArchivedVideo(input, options) {
+    const video = await prepareVideo(input, options.videoArchive, { videoTask: options.videoTask });
+    const archivedSource = video.sourceUrl || input;
+    const sourceUrl = isLocalPath(archivedSource) ? pathToFileURL(resolveFilePath(archivedSource)).href : archivedSource;
+    const key = createHash('sha256').update(`${video.videoId}\n${sourceUrl}`).digest('hex');
+    const root = options.workDir || fileURLToPath(new URL('../../work_dir/', import.meta.url));
+    const outputPath = path.join(root, 'scrape', 'video-archive', key, 'data.json');
+    const reference = {
+        taskId: video.taskId, videoId: video.videoId, platform: video.platform,
+        sourceUrl, transcriptSource: video.transcriptSource, lang: video.lang,
+        ...(video.assetDir ? { assetDir: video.assetDir } : {}),
+    };
+    // Existing stores have a fixed article schema. Preserve durable provenance in
+    // the article body as well as structured scrape JSON and queue result.
+    const provenance = [
+        '\n\n---', `视频归档 ID: ${video.videoId}`, `原始来源: ${sourceUrl}`,
+        `文本来源: ${video.transcriptSource || 'transcript'}${video.lang ? ` (${video.lang})` : ''}`,
+        ...(video.assetDir ? [`归档资产: ${pathToFileURL(video.assetDir).href}`] : []),
+    ].join('\n');
+    const scrapeResult = { error: 0, data: {
+        title: video.title || video.videoId, source_url: sourceUrl,
+        description: video.description || '', content: video.text.trim() + provenance,
+        subtitles: { [video.lang || 'und']: video.text.trim() },
+        video_archive: reference, transcript_segments: video.segments || [],
+    } };
+    let cacheHit = false;
+    try {
+        const previous = JSON.parse(await fs.readFile(outputPath, 'utf8'));
+        cacheHit = !options.force && previous.data?.content === scrapeResult.data.content && previous.data?.title === scrapeResult.data.title;
+    } catch { /* First collection, or invalid old cache. */ }
+    await fs.mkdir(path.dirname(outputPath), { recursive: true });
+    const temp = `${outputPath}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(temp, JSON.stringify(scrapeResult, null, 2));
+    await fs.rename(temp, outputPath);
+    return finishCollection(sourceUrl, scrapeResult, outputPath, cacheHit, options);
+}
+
 /** Collect one HTTP(S) URL. workDir is the cache root, browser.useBrowser overrides legacy auto-detection. */
 export async function collectUrl(url, options = {}) {
+    if ((options.videoArchive?.enabled || options.video || options.videoTask) && isVideoInput(url, options)) return collectArchivedVideo(url, options);
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol)) {
         throw Object.assign(new Error('网页收集仅支持 HTTP(S) URL'), { code: 'INVALID_INPUT', retryable: false });
@@ -182,11 +225,14 @@ export async function collectUrl(url, options = {}) {
         await downloadMediaForData(paths.postDir, scrapeResult.data);
         await fs.writeFile(scrapeOutputPath, JSON.stringify(scrapeResult, null, 2), 'utf-8');
     }
+    // X status URLs can be text-only. Route only after media is actually observed.
+    if (options.videoArchive?.enabled && isVideoInput(url, { ...options, data: scrapeResult?.data })) return collectArchivedVideo(url, options);
     return finishCollection(url, scrapeResult, scrapeOutputPath, cacheHit, options);
 }
 
 /** Collect one supported local file. Changed mtime selects a new parse cache. */
 export async function collectFile(filePath, options = {}) {
+    if ((options.videoArchive?.enabled || options.video || options.videoTask) && isVideoInput(filePath, options)) return collectArchivedVideo(filePath, options);
     const absPath = resolveFilePath(filePath);
     const fileType = detectFileType(absPath);
     const cachePath = getCachePath(absPath, options.workDir);

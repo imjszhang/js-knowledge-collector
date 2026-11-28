@@ -70,3 +70,11 @@ test('unknown operations cannot dispatch inherited object methods', async () => 
     const execute = createOperationExecutor({}, { service: {} });
     assert.equal((await execute('toString')).error.code, 'INVALID_INPUT');
 });
+
+ test('explicit video routing is available through JSON and flag intake but task identity is internal', () => {
+    const parsed = parseKnowledgeArgs(['enqueue', 'https://example.com/clip', '--video']);
+    assert.equal(parsed.input.video, true);
+    assert.equal(operationSchemas.enqueue.parse(parsed.input).video, true);
+    assert.equal(operationSchemas.enqueue.safeParse({ ...parsed.input, videoTask: { taskId: 'untrusted' } }).success, false);
+    assert.equal(operationSchemas.enqueue.safeParse({ url: 'https://example.com/clip', video: 'yes' }).success, false);
+});

@@ -25,10 +25,24 @@ export async function sendToFlomo(content, options = {}) {
 
     const text = await response.text();
     let data;
-    try { data = JSON.parse(text); } catch { data = { raw: text }; }
+    try { data = JSON.parse(text); } catch { /* A successful HTTP response is not a delivery receipt. */ }
 
-    if (!response.ok) throw new Error(`Flomo API 请求失败: ${response.status} - ${JSON.stringify(data)}`);
-    return { success: true, status: response.status, data };
+    if (!response.ok) throw Object.assign(new Error(`Flomo API 请求失败: HTTP ${response.status}`), { code: 'FLOMO_HTTP_ERROR' });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || data.code !== 0) {
+        const explicitCode = typeof data?.code === 'number' || typeof data?.code === 'string';
+        throw Object.assign(new Error(explicitCode
+            ? `Flomo 未确认记录成功，返回 code=${String(data.code).slice(0, 40)}`
+            : 'Flomo 返回了无法确认送达的响应；请核对后再决定是否重发。'), {
+            code: explicitCode ? 'FLOMO_REJECTED' : 'FLOMO_RESPONSE_UNCERTAIN',
+        });
+    }
+    const memoId = data.data?.memo_id ?? data.data?.id ?? data.data?.memo?.id;
+    const receipt = {
+        httpStatus: response.status, code: data.code, receivedAt: new Date().toISOString(),
+        ...(typeof data.message === 'string' ? { message: data.message.slice(0, 500) } : {}),
+        ...(['string', 'number'].includes(typeof memoId) ? { memoId: String(memoId).slice(0, 256) } : {}),
+    };
+    return { success: true, status: response.status, data, receipt };
 }
 
 /**

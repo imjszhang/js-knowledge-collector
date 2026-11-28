@@ -74,7 +74,10 @@ test('portable plugin installs independently and serves MCP through its launcher
     }
     const { client } = await openClient();
     const list = await client.listTools();
-    assert.equal(list.tools.length, 10);
+    assert.equal(list.tools.length, 18);
+    assert.equal(packageJson.scripts.longrun, undefined);
+    assert.ok(list.tools.some(tool => tool.name === 'knowledge_enqueue_many'));
+    assert.ok(list.tools.some(tool => tool.name === 'knowledge_queue_review'));
     const initial = await client.callTool({ name: 'knowledge_stats', arguments: {} });
     assert.equal(initial.structuredContent.ok, true);
     const collected = await client.callTool({ name: 'knowledge_collect', arguments: { path: articlePath, noSummary: true } });
@@ -107,6 +110,6 @@ test('portable plugin installs independently and serves MCP through its launcher
     await binClient.connect(binTransport);
     t.after(() => binClient.close());
     assert.equal(binClient.getServerVersion().version, packageJson.version);
-    assert.equal((await binClient.listTools()).tools.length, 10);
+    assert.equal((await binClient.listTools()).tools.length, 18);
     await binClient.close();
 });

@@ -1,6 +1,10 @@
 # JS Knowledge Collector
 
-从网页或本地 PDF、DOCX、MD、HTML、TXT 收集正文，按需总结，保存到 SQLite 或远端知识库，并检索和导出。现有 CLI、Web UI、OpenClaw 继续可用；新增 Codex skill、stdio MCP 和持久化采集 worker。
+从网页或本地 PDF、DOCX、MD、HTML、TXT 收集正文，按需总结，保存到 SQLite 或远端知识库，并检索和导出。支持 Codex skill、stdio MCP 和持久化任务队列；飞书入口通过标准 js-superagent-skill 接入，定时批次通过 js-longrun 的项目业务路由执行，无需 OpenClaw。
+
+多平台视频接入、后台配置及跨批次等待见 [视频采集](VIDEO-COLLECTION.md)。
+
+飞书部署和旧 JSONL 队列迁移见 [迁移与部署](MIGRATION.md)。接单只入队，默认每 30 分钟冻结一批、串行处理；批次开始后新收到的链接留待下一批。
 
 ## 开发运行
 
@@ -71,7 +75,7 @@ Skill 可单独复制到 `.agents/skills/knowledge-collector`；没有 MCP 时�
 
 浏览器 SDK 是可选依赖。`browser.serverUrl` 指向已有 JS Eyes 服务，`browser.modulePath` 或 `JS_EYES_MODULE_PATH` 可指定自定义 SDK；`browser.useBrowser:false` 可显式使用普通 HTTP 抓取。仅安装 SDK 不代表浏览器服务已连接。视频抓取可能还需要 yt-dlp、ffmpeg 等已有运行依赖。
 
-Flomo 使用 `flomo.apiUrl` 或 `FLOMO_API_URL`／`FLOMO_WEBHOOK_URL`，且仅当调用传 `flomo:true` 才发送。不要把令牌、API key、Webhook 写入待分发插件。
+Flomo 使用 `flomo.apiUrl` 或 `FLOMO_API_URL`／`FLOMO_WEBHOOK_URL`，且仅当调用传 `flomo:true` 才发送。飞书受信入队入口可通过 `flomo.defaultEnabled:true` 保存默认推送授权，单条 `flomo:false` 优先。不要把令牌、API key、Webhook 写入待分发插件。
 
 ## JSON CLI 与 MCP
 
@@ -91,6 +95,22 @@ node cli/knowledge.js job-status --id JOB_ID
 
 ## 后台任务
 
+定时批次模式配置 `worker.mode:"scheduled"`，并在准备完成后启用 `schedule.enabled`。检查队列或手动执行一个有限批次：
+
+```sh
+node cli/knowledge.js queue-status
+node cli/knowledge.js queue-list --status pending
+node cli/knowledge.js batch-list
+node cli/batch.js --config /absolute/config.json
+node adapters/longrun.mjs --config /absolute/config.json status knowledge-collection
+```
+
+`cli/batch.js` 是显式手动执行，不检查是否到点。自动运行使用 longrun wrapper；不是让模型循环处理链接。批次启动时冻结最多 `schedule.batchLimit` 条（默认 100），全局只有一个活动批次。失败任务下一批才重试；空队列不生成报告工单。终止后恢复原批次，新增链接不会混入。批次存档保留本轮结果，后续重试不会改写旧统计。
+
+`schedule.notify:true` 且配置好项目飞书操作者时，非空批次通过短 Superagent 报告工单发送原生操作者私信。报告工单完成和消息送达是两个独立状态。视频通知优先采用已保存转写结果；完成检查点同步视频任务状态，旧记录查询也可从匹配的完成结果推导状态，避免初始 `queued` 覆盖成功事实。历史等待批次快照仍保留当时状态。组内原接单回执仍走原通道，批次汇总默认不群发。
+
+以下为兼容的持续消费模式（`worker.mode:"continuous"`）；定时模式会拒绝启动此 worker：
+
 ```sh
 node cli/worker.js --config /absolute/config.json
 node cli/worker.js --config /absolute/config.json --once
@@ -98,13 +118,13 @@ node cli/worker.js --config /absolute/config.json --once
 
 worker 是前台进程，默认串行领取任务。`--once` 最多处理一个当前可领取任务；多个任务应持续运行 worker。SIGINT/SIGTERM 等当前采集结束后退出，强制结束则等待租约到期恢复。不会自动安装系统常驻服务。
 
-状态为 `pending → running → succeeded`，可重试失败进入 `retry_wait`，超过次数或不可重试错误进入 `failed`。同一活动目标排重，`force:true` 创建独立任务。多 worker 使用 SQLite 原子领取和租约避免重复领取。配置 `worker.maxAttempts` 默认 3（首次也计入），`leaseMs` 默认 30000，`pollMs` 默认 1000，`retryBaseMs` 默认 2000。
+状态为 `pending → running → succeeded`，可重试失败进入 `retry_wait`，超过次数或不可重试错误进入 `failed`。迁移中无法确定的任务进入 `needs_review`；显式取消保留为 `cancelled`。同一活动目标排重，`force:true` 创建独立任务。`enqueue-many` 使用稳定 `requestId` 保证整条消息重放返回原回执，即使原任务已经完成。多 worker 使用 SQLite 原子领取和租约避免重复领取。配置 `worker.maxAttempts` 默认 3（首次也计入），`leaseMs` 默认 30000，`pollMs` 默认 1000，`retryBaseMs` 默认 2000。
 
-文章保存后先持久化检查点，再执行 Flomo。发送前持久化意图；发送过程崩溃或响应不确定时，文章任务完成但标记 `flomoStatus:uncertain`，不会自动重发。需要先人工核对 Flomo。后台任务不自动通知外部聊天；可用状态工具查询完成结果。
+文章保存后先持久化检查点，再执行 Flomo。只有 HTTP 2xx 且业务响应 `code:0` 才确认成功，队列结果的 `flomoReceipt` 保存 HTTP 状态、业务码、回执时间以及响应中可用的消息和 memo ID，不保存完整响应或凭据。发送前持久化意图；发送过程崩溃、非零业务码或无法确认的响应会保留 `flomoStatus:uncertain`，不会自动重发。需要先人工核对 Flomo。标签、备注和自动标签来源标记保留在任务及批次快照中；本次迁移不新增文章标签字段或自动打标模型。
 
 ## 升级与故障处理
 
-升级流程：停止旧 worker → 更新代码／替换源插件 → 构建并 setup → 从实际 marketplace 重新安装 → 在新会话启用并启动 worker。插件缓存可替换，数据目录保持独立；回退时恢复旧代码并继续使用原数据路径。OpenClaw JSONL 队列保留，与新任务数据库互不消费。
+升级流程：停止本项目旧消费入口 → 更新代码／替换源插件 → 构建并 setup → 从实际 marketplace 重新安装 → 在新会话启用，按原模式恢复 worker 或 longrun 服务。插件缓存可替换，数据目录保持独立。OpenClaw JSONL 通过显式迁移工具导入，原文件和迁移快照保留；不要同时运行两套消费器。新队列产生写入后的回退需要核对新事实，不能直接恢复旧 JSONL 重跑。
 
 `doctor` 返回数据库可用性、路径、LLM 是否配置、SDK 是否安装和 worker 心跳，不输出密钥。SDK 检查不建立浏览器连接；浏览器运行可用性以实际抓取结果为准。`AUTH_FAILED` 检查令牌；`BROWSER_UNAVAILABLE` 检查 SDK／服务；`CONFIG_INVALID` 检查配置；摘要失败查看返回的 `warnings`。
 
