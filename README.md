@@ -109,6 +109,12 @@ node adapters/longrun.mjs --config /absolute/config.json status knowledge-collec
 
 `schedule.notify:true` 且配置好项目飞书操作者时，非空批次通过短 Superagent 报告工单发送原生操作者私信。报告工单完成和消息送达是两个独立状态。视频通知优先采用已保存转写结果；完成检查点同步视频任务状态，旧记录查询也可从匹配的完成结果推导状态，避免初始 `queued` 覆盖成功事实。历史等待批次快照仍保留当时状态。组内原接单回执仍走原通道，批次汇总默认不群发。
 
+报告状态通过 longrun 的通用 `reconcile` 路由核对：文件事件加快响应，组件的独立周期检查补偿遗漏。Collector 不运行另一条轮询循环，也不读取组件私有数据库；读取使用公共观察会话。适配器要求 longrun 的 reconciliation/partial-results v1 能力，不支持的绑定会明确拒绝启动 watcher。
+
+常规核对只处理尚未终结的报告回执，每页最多 50 条，在完整回执操作之间按 2 秒协作预算让出；后续页从游标继续，单项读取失败不会挡住其他报告。`complete:false` 表示尚有后续页或检查失败，不代表采集任务失败。启动、30 分钟 tick 和显式 collect 才发现历史已完成批次中漏建的回执；批次提交后、回执建立前崩溃的缺口仍由这些恢复入口补齐。报告引用不确定时只找回唯一的原工单，不自动重发；明确变更的工单绑定标为 `ticket_changed`，缺少身份信息则保留原状态等待重查。
+
+状态核对不会开采集批次、重转写或重发 Flomo。业务配置继续为 `schedule.intervalMinutes=30`，本项目原生 tick 间隔继续为 1800 秒；暂停采集后，在途报告仍可收尾。`ticket_completed` 只表示报告工单完成，飞书实际送达需要另查 Superagent 的通知回执。
+
 以下为兼容的持续消费模式（`worker.mode:"continuous"`）；定时模式会拒绝启动此 worker：
 
 ```sh
