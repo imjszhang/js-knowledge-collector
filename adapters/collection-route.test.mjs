@@ -6,8 +6,8 @@ import path from 'node:path';
 import { JobStore } from '../cli/lib/job-store.js';
 import { runBatch } from '../cli/lib/batch-worker.js';
 import { createCollectionRoutes, collectReports, batchReport } from './collection-route.mjs';
-import { ScheduleState, readSchedule, schedulePath } from './schedule-state.mjs';
-import { reportingClient, parseConfigArgument } from './longrun.mjs';
+import { ScheduleState, readSchedule, readScheduleOverview, schedulePath } from './schedule-state.mjs';
+import { reportingClient, parseConfigArgument, assertReconciliationCapabilities } from './longrun.mjs';
 
 function fixture(t) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-schedule-'));
@@ -141,17 +141,191 @@ test('a changed reporting operation is never accepted as the original successful
 });
 
 test('notification readiness uses public native operator config and never starts a channel', async () => {
-    let stops = 0, closes = 0;
-    const runtime = { getConfigV2: () => ({ feishu: { operator: { openId: 'operator' } } }),
-        coordinatorStatus: () => ({ settings: { assessor: { driver: 'mock' }, workflowMode: 'continuous' } }),
-        hostFactsCapabilities: () => ({ version: 1 }), stop: async () => { stops++; }, close: () => { closes++; },
-        list: () => [{ id: 'one' }, { id: 'other' }], getDetailed: id => ({ ticket: { id }, hostReference: reference(id) }) };
-    const client = reportingClient({ client: {}, open: () => runtime, root: '/project' });
+    let reads = 0;
+    const source = { readNotificationConfiguration: () => { reads++; return { feishu: { operatorConfigured: true, enabled: true },
+        coordinator: { assessorConfigured: true, workflowMode: 'continuous' } }; },
+        hostFactsCapabilities: () => ({ version: 1 }),
+        findTicketsByHostReferences: refs => refs.map(ref => ({ reference: ref, matches: [{ id: ref.runId }] })) };
+    const client = reportingClient({ client: source });
     await client.assertNotificationReady();
     assert.deepEqual((await client.findByReference(reference('one'))).map(row => row.id), ['one']);
-    runtime.coordinatorStatus = () => ({ settings: { workflowMode: 'candidates' } });
+    source.readNotificationConfiguration = () => ({ feishu: { operatorConfigured: true, enabled: true }, coordinator: { workflowMode: 'candidates' } });
     await assert.rejects(client.assertNotificationReady(), /continuous coordinator/);
-    assert.equal(stops, 3); assert.equal(closes, 3);
+    assert.equal(reads, 1);
+});
+
+function seedReports(config, reports) {
+    const state = new ScheduleState(config);
+    try {
+        for (const [index, item] of reports.entries()) {
+            const row = typeof item === 'string' ? { id: item, status: 'submitted' } : item;
+            state.rememberReport({ batchId: row.id, digest: `digest-${row.id}`, summary: '{}', now: index + 1 });
+            if (row.status !== 'pending') state.transitionReport(row.id, 'pending', row.status,
+                { ticketId: row.status === 'submitted' ? `ticket-${row.id}` : null, now: index + 1 });
+        }
+    } finally { state.close(); }
+}
+const reportView = (id, status = 'completed') => ({ status, hostReference: reference(id),
+    domainId: 'domain', assignmentId: 'assignment', hostReferenceDomainId: 'domain', hostReferenceAssignmentId: 'assignment' });
+
+test('fast reconciliation reads only active reports and makes progress across an unchanged first ticket', async t => {
+    const { root, config } = fixture(t);
+    seedReports(config, [{ id: 'old', status: 'ticket_completed' }, 'first', 'second', 'third', 'fourth']);
+    const scan = {}, seen = [];
+    const client = { snapshot: id => { seen.push(id); return reportView(id.slice(7), id === 'ticket-first' ? 'running' : 'completed'); } };
+    const options = { root, config, client, scan, discover: false, maxReports: 2,
+        Store: class { constructor() { assert.fail('fast reconciliation must not open completed batch history'); } } };
+    const first = await collectReports(options);
+    assert.equal(first.complete, false); assert.deepEqual(first.diagnostics, []);
+    const second = await collectReports(options);
+    assert.equal(second.complete, true);
+    assert.deepEqual(seen, ['ticket-first', 'ticket-second', 'ticket-third', 'ticket-fourth']);
+    assert.deepEqual(readSchedule(config).reports.map(row => row.status),
+        ['ticket_completed', 'submitted', 'ticket_completed', 'ticket_completed', 'ticket_completed']);
+    await collectReports(options);
+    assert.equal(seen.at(-1), 'ticket-first');
+});
+
+test('one unreadable report does not block later reports and failures remain partial until a complete clean sweep', async t => {
+    const { root, config } = fixture(t); seedReports(config, ['broken', 'later', 'last']);
+    let failing = true;
+    const scan = {}, client = { snapshot: id => {
+        if (id === 'ticket-broken' && failing) throw new Error('temporary read failure');
+        return reportView(id.slice(7));
+    } };
+    const options = { root, config, client, scan, discover: false, maxReports: 2 };
+    const first = await collectReports(options);
+    assert.equal(first.complete, false); assert.equal(first.action, 'collected');
+    assert.equal(first.diagnostics[0].code, 'REPORT_RECONCILIATION_FAILED');
+    const tail = await collectReports(options);
+    assert.equal(tail.complete, false); assert.equal(tail.diagnostics[0].code, 'REPORT_RECONCILIATION_FAILED');
+    assert.deepEqual(readSchedule(config).reports.map(row => row.status), ['submitted', 'ticket_completed', 'ticket_completed']);
+    failing = false;
+    const recovered = await collectReports(options);
+    assert.equal(recovered.complete, true); assert.deepEqual(recovered.diagnostics, []);
+});
+
+test('all report terminal states reconcile independently of generic single-ticket failure rules', async t => {
+    const { root, config } = fixture(t);
+    const statuses = ['failed', 'interrupted', 'blocked', 'cancelled', 'completed']; seedReports(config, statuses);
+    const result = await collectReports({ root, config, discover: false,
+        client: { snapshot: id => reportView(id.slice(7), id.slice(7)) } });
+    assert.equal(result.complete, true);
+    assert.deepEqual(readSchedule(config).reports.map(row => row.status),
+        ['ticket_failed', 'ticket_failed', 'ticket_failed', 'ticket_failed', 'ticket_completed']);
+});
+
+test('ambiguous submissions use one batched reference lookup and a unique match settles in the same pass', async t => {
+    const { root, config } = fixture(t);
+    seedReports(config, [{ id: 'unique', status: 'uncertain' }, { id: 'zero', status: 'uncertain' }, { id: 'many', status: 'submitting' }]);
+    let lookups = 0;
+    const result = await collectReports({ root, config, discover: false, client: {
+        findTicketsByHostReferences: refs => { lookups++; return refs.map(ref => ({ reference: ref,
+            matches: ref.runId === 'unique' ? [{ id: 'ticket-unique' }] : ref.runId === 'many' ? [{ id: 'a' }, { id: 'b' }] : [] })); },
+        snapshot: id => reportView(id.slice(7)), submit: () => assert.fail('uncertain outcomes must never be submitted again'),
+    } });
+    assert.equal(lookups, 1); assert.equal(result.complete, true);
+    assert.deepEqual(result.reports.map(row => row.status), ['submitted', 'ticket_completed', 'uncertain']);
+    assert.deepEqual(readSchedule(config).reports.map(row => row.status), ['ticket_completed', 'uncertain', 'uncertain']);
+});
+
+test('a changed binding records the change while incomplete identity remains retryable', async t => {
+    const { root, config } = fixture(t); seedReports(config, ['changed', 'missing']);
+    const result = await collectReports({ root, config, discover: false, client: { snapshot: id =>
+        id === 'ticket-changed' ? { ...reportView('changed'), assignmentId: 'new' } : { status: 'completed', hostReference: reference('missing') } } });
+    assert.equal(result.action, 'collected');
+    assert.deepEqual(result.reports.map(row => row.status), ['ticket_changed']);
+    assert.equal(result.complete, false);
+    assert.deepEqual(readSchedule(config).reports.map(row => row.status), ['ticket_changed', 'submitted']);
+});
+
+test('cooperative time budget yields between whole receipt operations and retains a fair cursor', async t => {
+    const { root, config } = fixture(t); seedReports(config, ['one', 'two', 'three']);
+    let clock = 0;
+    const scan = {}, options = { root, config, scan, discover: false, budgetMs: 10,
+        monotonicNow: () => clock, client: { snapshot: id => { clock += 11; return reportView(id.slice(7)); } } };
+    assert.equal((await collectReports(options)).complete, false);
+    assert.equal(scan.after.batchId, 'one');
+    assert.equal((await collectReports(options)).complete, false);
+    assert.equal(scan.after.batchId, 'two');
+    assert.equal((await collectReports(options)).complete, true);
+    assert.equal(scan.after, null);
+});
+
+test('route startup discovers once through the supplied observer and fast passes leave cadence and completed history alone', async t => {
+    const { root, config } = fixture(t); fs.writeFileSync(config.jobsDbPath, 'fixture');
+    let historyReads = 0, snapshots = 0;
+    class History {
+        async connect() { return this; }
+        async listBatches() { historyReads++; return []; }
+        async close() {}
+    }
+    seedReports(config, ['one']);
+    const client = { snapshot: () => { snapshots++; return reportView('one'); } };
+    const routes = createCollectionRoutes({ config, Store: History, client: { snapshot: () => assert.fail('startup must use observer') },
+        runBatch: () => assert.fail('reconciliation never runs a batch') });
+    assert.equal(routes.onStart, undefined);
+    const before = readSchedule(config);
+    assert.equal((await routes.reconcile({ root, client, reasons: ['startup'] })).complete, true);
+    for (let i = 0; i < 3; i++) await routes.reconcile({ root, client, reasons: ['periodic'] });
+    assert.equal(historyReads, 1); assert.equal(snapshots, 1);
+    const after = readSchedule(config);
+    for (const key of ['nextDueAt', 'round', 'token', 'lastCheckedAt']) assert.equal(after[key], before[key]);
+    const history = ScheduleState.prototype.reports;
+    ScheduleState.prototype.reports = () => assert.fail('hot overview must not read all reports');
+    try { assert.equal(routes.load().status, 'scheduled'); assert.equal(readScheduleOverview(config).activeReport, null); }
+    finally { ScheduleState.prototype.reports = history; }
+});
+
+test('pause and disabled controls preserve report settlement; notify=false blocks only new submission', async t => {
+    const { root, config } = fixture(t); seedReports(config, [{ id: 'pending', status: 'pending' }, 'existing']);
+    const state = new ScheduleState(config); state.control('paused'); state.close(); config.schedule.enabled = false;
+    const options = { root, config, discover: false, client: { snapshot: () => reportView('existing'),
+        assertNotificationReady: () => {}, submit: () => { assert.equal(config.schedule.notify, true); return 'new-ticket'; } } };
+    await collectReports(options);
+    assert.deepEqual(readSchedule(config).reports.map(row => row.status), ['pending', 'ticket_completed']);
+    config.schedule.notify = true;
+    await collectReports(options);
+    assert.deepEqual(readSchedule(config).reports.map(row => row.status), ['submitted', 'ticket_completed']);
+});
+
+test('failed notification preflight leaves intent pending and does not block an existing report', async t => {
+    const { root, config } = fixture(t); seedReports(config, [{ id: 'pending', status: 'pending' }, 'existing']);
+    config.schedule.notify = true;
+    const result = await collectReports({ root, config, discover: false, client: {
+        assertNotificationReady: () => { throw new Error('operator not configured'); },
+        submit: () => assert.fail('preflight must precede durable intent'), snapshot: () => reportView('existing'),
+    } });
+    assert.equal(result.complete, false);
+    assert.deepEqual(readSchedule(config).reports.map(row => row.status), ['pending', 'ticket_completed']);
+});
+
+test('unsupported longrun cannot silently ignore the reconciliation hook', () => {
+    assert.throws(() => assertReconciliationCapabilities({}), { code: 'REPORT_RECONCILIATION_UNSUPPORTED' });
+    assert.throws(() => assertReconciliationCapabilities({ projectWatcherCapabilities: () => ({ reconciliationVersion: 1 }) }),
+        { code: 'REPORT_RECONCILIATION_UNSUPPORTED' });
+    assert.throws(() => assertReconciliationCapabilities({ projectWatcherCapabilities: () => ({ reconciliationVersion: 2, partialResultsVersion: 1 }) }),
+        { code: 'REPORT_RECONCILIATION_UNSUPPORTED' });
+    assert.doesNotThrow(() => assertReconciliationCapabilities({ projectWatcherCapabilities: () => ({ reconciliationVersion: 1, partialResultsVersion: 1 }) }));
+});
+
+test('fatal observer failures propagate from batch lookup and stop later receipt reads', async t => {
+    const { root, config } = fixture(t); seedReports(config, [{ id: 'recover', status: 'uncertain' }, 'later']);
+    const fatal = Object.assign(new Error('Reopen the original state'), { code: 'WATCH_REOPEN_REQUIRED' });
+    await assert.rejects(collectReports({ root, config, discover: false, client: {
+        findTicketsByHostReferences: () => { throw fatal; }, snapshot: () => assert.fail('invalid observer must not be reused'),
+    } }), error => error === fatal);
+    assert.deepEqual(readSchedule(config).reports.map(row => row.status), ['uncertain', 'submitted']);
+});
+
+test('fatal failure during submission preserves uncertain intent before closing the observer', async t => {
+    const { root, config } = fixture(t); seedReports(config, [{ id: 'pending', status: 'pending' }, 'later']);
+    config.schedule.notify = true;
+    const fatal = Object.assign(new Error('Observer closed'), { code: 'OBSERVER_CLOSED' });
+    await assert.rejects(collectReports({ root, config, discover: false, client: {
+        assertNotificationReady: () => {}, submit: () => { throw fatal; }, snapshot: () => assert.fail('invalid observer must not be reused'),
+    } }), error => error === fatal);
+    assert.deepEqual(readSchedule(config).reports.map(row => row.status), ['uncertain', 'submitted']);
 });
 
 test('managed wrapper requires one real absolute configuration', t => {

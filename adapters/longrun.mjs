@@ -34,25 +34,34 @@ export function parseConfigArgument(argv) {
     return { configPath, args };
 }
 
-/** SDK opens are brief state operations; they never start another Worker/channel. */
-export function reportingClient({ client, open, root }) {
-    const using = async fn => {
-        const runtime = open(root);
-        try { return await fn(runtime); }
-        finally { try { await runtime.stop(); } finally { runtime.close(); } }
-    };
+/** Reporting reads use the component's public observer session, never a second runtime. */
+export function reportingClient({ client }) {
     return Object.assign(client, {
-        assertNotificationReady: () => using(runtime => {
-            const feishu = runtime.getConfigV2().feishu;
-            const coordinator = runtime.coordinatorStatus().settings;
-            if (!feishu?.operator?.openId || feishu.enabled === false || !coordinator.assessor || coordinator.workflowMode !== 'continuous') {
+        assertNotificationReady: async () => {
+            if (!client.readNotificationConfiguration) throw new Error('Report notifications require the public observer capability');
+            const { feishu, coordinator } = await client.readNotificationConfiguration();
+            if (!feishu?.operatorConfigured || !feishu.enabled || !coordinator?.assessorConfigured || coordinator.workflowMode !== 'continuous') {
                 throw new Error('Batch notifications require the project Feishu operator and a continuous coordinator');
             }
-            if (runtime.hostFactsCapabilities?.().version !== 1) throw new Error('Batch reports require host-reference support');
-        }),
-        findByReference: reference => using(runtime => runtime.list().map(ticket => ({ ...runtime.getDetailed(ticket.id), id: ticket.id }))
-            .filter(detail => Object.keys(reference).every(key => detail.hostReference?.[key] === reference[key]))),
+            if ((await client.hostFactsCapabilities?.())?.version !== 1) throw new Error('Batch reports require host-reference support');
+        },
+        findByReference: async reference => {
+            if (!client.findTicketsByHostReferences) throw new Error('Report recovery requires the public observer capability');
+            const [result] = await client.findTicketsByHostReferences([reference]);
+            if (!result || Object.keys(reference).some(key => result.reference?.[key] !== reference[key]) || !Array.isArray(result.matches)) {
+                throw new Error('Invalid reference lookup result');
+            }
+            return result.matches;
+        },
     });
+}
+
+export function assertReconciliationCapabilities(project) {
+    const capability = project.projectWatcherCapabilities?.();
+    if (!(capability?.reconciliationVersion === 1 && capability?.partialResultsVersion === 1)) {
+        throw Object.assign(new Error('The bound js-longrun does not support report reconciliation; upgrade through js-superagent-skill'),
+            { code: 'REPORT_RECONCILIATION_UNSUPPORTED' });
+    }
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -96,12 +105,15 @@ export async function main(argv = process.argv.slice(2)) {
         return;
     }
     if (!['tick', 'watch', 'collect'].includes(parsed.command)) throw new Error(`Unsupported business command: ${parsed.command}`);
-    const [sdk, adapter, context] = await Promise.all([
+    const [sdk, adapter, context, project] = await Promise.all([
         importComponent(root, 'js-superagent'), importComponent(root, 'js-longrun/superagent'), importComponent(root, 'js-longrun/context'),
+        importComponent(root, 'js-longrun/project'),
     ]);
+    if (parsed.command === 'watch') assertReconciliationCapabilities(project);
     const open = projectRoot => sdk.createProjectAgent({ projectRoot }).init();
-    const makeClient = options => reportingClient({ client: adapter.serviceClient({ ...options, open }), open, root });
-    const makeObserver = options => reportingClient({ client: adapter.watchServiceClient({ ...options, open }), open, root });
+    const openObserver = projectRoot => sdk.openProjectObserver({ projectRoot });
+    const makeClient = options => reportingClient({ client: adapter.serviceClient({ ...options, open, openObserver }) });
+    const makeObserver = options => reportingClient({ client: adapter.watchServiceClient({ ...options, open, openObserver }) });
     const client = makeClient({ projectRoot: root });
     const controller = new AbortController();
     const abort = () => controller.abort();

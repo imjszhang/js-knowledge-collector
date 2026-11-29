@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 
 export function schedulePath(config) { return path.join(config.dataDir, 'collection-schedule.db'); }
+const ACTIVE_REPORTS = "status IN ('pending','submitting','uncertain','submitted')";
 export class ScheduleState {
     constructor(config, { readOnly = false } = {}) {
         this.config = config;
@@ -24,7 +25,10 @@ export class ScheduleState {
                 batch_id TEXT PRIMARY KEY, digest TEXT NOT NULL, summary TEXT NOT NULL,
                 status TEXT NOT NULL, ticket_id TEXT, error TEXT, created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
-            );`);
+            );
+            CREATE INDEX IF NOT EXISTS collection_reports_active ON collection_report_receipts(created_at,batch_id)
+                WHERE status IN ('pending','submitting','uncertain','submitted');
+            CREATE INDEX IF NOT EXISTS collection_reports_updated ON collection_report_receipts(updated_at DESC);`);
     }
     close() { this.db?.close(); this.db = null; }
     current() {
@@ -86,6 +90,22 @@ export class ScheduleState {
         });
     }
     reports() { return this.db?.prepare('SELECT * FROM collection_report_receipts ORDER BY created_at,batch_id').all() ?? []; }
+    /** Keyset pages include only unfinished reports; completed history never enters the watcher's hot path. */
+    activeReports({ after = null, limit = 51 } = {}) {
+        if (!Number.isInteger(limit) || limit < 1 || limit > 1001) throw new Error('Invalid report page limit');
+        return this.db?.prepare(`SELECT * FROM collection_report_receipts WHERE ${ACTIVE_REPORTS}
+            ${after ? 'AND (created_at > ? OR (created_at = ? AND batch_id > ?))' : ''}
+            ORDER BY created_at,batch_id LIMIT ?`)
+            .all(...(after ? [after.createdAt, after.createdAt, after.batchId] : []), limit) ?? [];
+    }
+    /** Small indexed projection for task facts; status/CLI history keeps the separate reports() API. */
+    reportOverview() {
+        return {
+            activeReport: this.db?.prepare(`SELECT batch_id,ticket_id FROM collection_report_receipts
+                WHERE ${ACTIVE_REPORTS} AND status='submitted' ORDER BY created_at,batch_id LIMIT 1`).get() ?? null,
+            reportUpdatedAt: this.db?.prepare('SELECT updated_at FROM collection_report_receipts ORDER BY updated_at DESC LIMIT 1').get()?.updated_at ?? null,
+        };
+    }
     report(id) { return this.db?.prepare('SELECT * FROM collection_report_receipts WHERE batch_id=?').get(id) ?? null; }
     rememberReport({ batchId, digest, summary, now = Date.now() }) {
         const old = this.report(batchId);
@@ -98,6 +118,12 @@ export class ScheduleState {
         return this.db.prepare('UPDATE collection_report_receipts SET status=?,ticket_id=COALESCE(?,ticket_id),error=?,updated_at=? WHERE batch_id=? AND status=?')
             .run(status, ticketId, error, now, id, previous).changes === 1;
     }
+}
+
+export function readScheduleOverview(config) {
+    const state = new ScheduleState(config, { readOnly: true });
+    try { return { ...state.current(), ...state.reportOverview() }; }
+    finally { state.close(); }
 }
 
 export function readSchedule(config) {

@@ -160,6 +160,10 @@ Collector 的核心 CLI、MCP、队列、有限批次、入库、Flomo 和视频
 
 ### 真实业务（C2，真实业务链路通过，实时状态同步限制保留；北京时间）
 
+以下状态滞后的记录截至 13:06。后续只读调查确认第二批回执在 **13:08:25.138** 自然更新为 `ticket_completed`，比协调者完成晚约 4 分 18 秒；watcher PID/runId 未变，`lastSettlementAt=13:08:25.139`。13:13:58 是后续检查时间，不是首次补齐时间。因此问题是同步延迟，不能描述成永久停摆，也不能倒推出最后一次唤醒来源。
+
+2026-11-29 隔离调查复现：Node 22/24 在三个 APFS 路径的目录通知观察窗口均为 0 事件、0 错误，直接文件与 stat polling 可发现变化；绕过 Node 的两种原生 FSEvents API 在 12 秒内也未投递事件。此证据只定位该窗口的目录通知异常，不能证明 daemon 永久死锁。SDK 静默漏事件注入与 longrun 合成测试复现了无周期核对、单活动工单签名、多报告/失败状态和心跳健康边界；生产 CLI 的显式 watch 错误已有退出重启恢复。后续组件修复与真实采用结果另行记录，不能把本次诊断当作已经修复。
+
 - 用户 11:59 通过原机器人私聊提交新的网页和视频链接。网页于 12:01:38.889、视频于 12:03:06.372 写入 Collector，各新增 1 条、重复 0 条；入队时两个任务均为 `pending/queued`，Flomo 已启用，等待自然批次。
 - 网页 12:03、视频 12:04 的最终入队通知已通过 Lark 实际回读，各送达一次。框架对应飞书回执均为 `sent`，与实际消息一致；没有待发、失败、丢弃回执或残留通知 effect。此项确认的是入队及入队回执送达，不是采集完成通知。
 - 网页结果协调曾因上下文变化进行两次 stale 重评，最终于 12:03:56.585 完成；视频结果协调于 12:04:15.591 完成。已观察到的回执延迟包含这段重评过程，最终通知没有丢失。多轮语义流程仍然保留，其优化属于未实施的后续 R。
@@ -173,3 +177,29 @@ Collector 的核心 CLI、MCP、队列、有限批次、入库、Flomo 和视频
 - 批次完成、报告工单完成和平台送达分别记录：两批均有批次结果、协调者完成状态，以及飞书 `sent` 回执和实际消息回读。首批 Collector 报告工单回执在第二次自然 tick 中补齐为 `ticket_completed`；第二批仍为 `submitted`，本机 watcher 的 `lastCheck` 仍为 12:03:38。`ticket_completed` 表示报告工单完成，不表示飞书送达；因此不能据 `submitted` 判定通知未发送，也不能将业务链路通过扩展为全局状态实时同步正常。实时文件事件与自动报告工单状态同步尚未验收通过，既存环境限制继续单独保留。
 
 全程未手动执行 collect/tick/retry、重放历史任务或补发消息；原 30 分钟计划不变，13 条历史 `needs_review` 未动。业务验收、视频正文比对及第二批通知链路的私有证据已留存。C1 检查时可见的定时观察为 11:48（03:48 UTC），早于本次升级，未计作升级后的自然 tick 成功证据。
+
+
+## 报告工单可靠同步修复（2026-11-29）
+
+本轮在隔离工作区实现 SDK 只读观察、longrun 独立安全核对和本项目适配层接入。Collector 的 `cli/`、`mcp/`、队列、视频、入库和 Flomo 业务实现未修改。已有 `intervalMinutes=30` / 原生 `intervalSeconds=1800` 保留；观察周期独立为 30 秒，不能开启采集批次。
+
+首轮打包组合为 SDK `0.15.0-alpha.21`、longrun `0.2.0-alpha.5`、skill `0.8.5`。Collector 经标准 local 绑定运行全部 **164/164** 测试，skill 合成消费者 **59/59**，均无跳过。SDK 最低 Node 22.13 存储/Effects/observer **44/44**；新 observer 单项验证包括跨进程提交、全部提示丢失、主库静默替换、读事务一致性、批量引用与未变化事实无业务写入。longrun 审查修正后 **213/213** 候选测试通过，覆盖周期核对、partial 公平续页、全局失效停止后续操作、独立事件源/观察/投影健康与无 hook 的既有审核行为。最终干净 tarball 组合复验仍为 skill Node 22.13 下 **59/59**、Collector Node 24 下 **164/164**，两包 integrity 与安装 lock 一致。SDK [PR #27 发布 CI](https://github.com/imjszhang/js-superagent/actions/runs/46236050324) 已通过；本机 Core 与 SQLite 各 **154/154**、干净包验收单独通过。正式发布和本机采用记录另行补充。
+
+本机 SDK 全量并行检查原始结果为 1826 项中 1806 通过、9 失败、11 超时取消，未将其写成全绿。除 3 项依赖本机原生目录事件的已知失败外，其余 17 条失败/取消项所属的 13 个文件，以原超时串行复测 **100/100** 通过；未改期限或跳过用例。最终发布以独立 CI 和干净包校验为门槛。
+
+本项目真实 `startProjectWatcher` 合同测试屏蔽全部文件事件：首条报告保持 running 时后条完成仍能收尾，首条失败也能收尾；`runBatch` 调用为零且 30 分钟设置不变。正常快速核对仅读活跃回执，历史缺漏仅在启动、原业务 tick 和显式 collect 补发现。50 条分页、协作式 2 秒预算在完整操作之间让出，不是取消在途写入的硬超时；单项故障不饿死后续回执。缺失身份保留原状态，明确绑定变化才记 `ticket_changed`，未知提交不重发。
+
+`ticket_completed` 证明报告工单完成，不代替飞书平台送达证明。空闲无写仅指不初始化写运行时、不改 SDK 业务状态；正常心跳、诊断及 SQLite WAL/SHM 协调另计。本机文件事件故障本身没有被修复，30 秒周期核对提供静默漏事件的纠偏路径。实际同步时延还包括排队和执行耗时。
+
+SDK 正式发布工作流首轮准备检查为 1825/1826，既有 `jobs.test.mjs` 的已完成子进程身份留存断言失败；该测试及其实现本轮未改。相同合并提交的 [main CI](https://github.com/imjszhang/js-superagent/actions/runs/46236670363) 完整通过，本机原用例文件定向复测 19/19。首轮 npm publish job 为 skipped，准确 registry 版本当时为 404；据此仅重跑失败的准备工作流，不绕过检查、不重复发送不确定的发布请求。后续最终结论以成功发布与独立验包记录为准。
+
+
+### 组件发布与最终组合
+
+SDK `0.15.0-alpha.21` 的 [OIDC 工作流](https://github.com/imjszhang/js-superagent/actions/runs/46236724997) 第二次准备及发布成功，来源 `e4b56c9750e70578fe67762d307e8c79e85c13ad`。本地候选、工作流归档与 registry 包逐字节一致，SHA-256 为 `6176d4760b9ef2e7099736ec52d6141dfe90322c79f447eacf7df4033e314676`。npm 签名 audit 的 invalid/missing 均为空；已经密码学验证的 SLSA 内容与 source、main、publish.yml、同 run/attempt 2 一致。干净 registry 安装、公开 observer v1、缺状态拒绝和 CLI 无初始化检查通过。`alpha` 指向 alpha.21，历史 `latest` 保持 alpha.0；固定标签和 [Release](https://github.com/imjszhang/js-superagent/releases/tag/v0.15.0-alpha.21) 保留工作流原始归档与 manifest。此处只证明正式发布和包兼容，不证明本机已经采用。
+
+
+longrun `0.2.0-alpha.5` 经 [PR #6](https://github.com/imjszhang/js-longrun/pull/6) 的 macOS/Ubuntu × Node 22.13/24 四项 CI 验证，通过 [OIDC 工作流](https://github.com/imjszhang/js-longrun/actions/runs/46238989946) 首次发布成功，来源 `0a7a8d7a2c9a3a71b1001179c5077242797c7571`。最终本地、工作流和 registry 包一致，SHA-256 为 `e87cb2f9c2ead6df0c5f581c4506b4619d9fabd865c298aba351fe70e7cc7f7a`。独立签名及来源证明通过；干净安装确实复用同一个正式 SDK alpha.21，公开 reconciliation/partial v1 能力和缺状态拒绝通过。`alpha` 指向 alpha.5，历史 `latest` 保持 `0.1.0-alpha.2`；[固定 Release](https://github.com/imjszhang/js-longrun/releases/tag/v0.2.0-alpha.5) 保存原始归档及 manifest。
+
+
+skill [v0.8.5](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.8.5) 经 [PR #20](https://github.com/imjszhang/js-superagent-skill/pull/20) 发布，固定来源 `1778df354072fe83a43b42047422d155bb7dc105`；PR、main、tag CI 均通过，正式 registry 的 SDK alpha.21 + longrun alpha.5 组合 **59/59**，零跳过。Annotated tag、安装归档、SHA256SUMS 下载回验及 23 个安装源文件/模式全部一致。安装归档 SHA-256 为 `51616d848e2a2b89e3c1eed2ca2f6f63560419a5c75b65cc6a4b6468861e6e9c`。Collector 随仓库保存的 skill 副本与该发布内容一致，使用原有标准绑定入口；本机采用仍须单独执行并验证。

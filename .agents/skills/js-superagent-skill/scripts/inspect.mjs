@@ -47,7 +47,10 @@ function longrunInventory(root,installed) {
   return {configuration,
     managementExport:installed?.publicSubpaths?.includes('./service')?'js-longrun/service':null,
     layoutExport:installed?.publicSubpaths?.includes('./layout')?'js-longrun/layout':null,
-    service:'not-observed',scope:'Manifest inventory only; exports do not establish API compatibility or service health'};
+    service:'not-observed',
+    reconciliation:{capability:'not-observed',freshness:'not-observed',
+      nextCheck:'Use the bound public watcher/observer capabilities and service health; do not initialize an execution runtime for inventory'},
+    scope:'Manifest inventory only; exports do not establish API compatibility or service health'};
 }
 function version(command){
   const r=spawnSync(command,['--version'],{encoding:'utf8',timeout:5000,maxBuffer:65536,shell:false});
