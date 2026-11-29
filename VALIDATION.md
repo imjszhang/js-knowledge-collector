@@ -183,7 +183,7 @@ Collector 的核心 CLI、MCP、队列、有限批次、入库、Flomo 和视频
 
 本轮在隔离工作区实现 SDK 只读观察、longrun 独立安全核对和本项目适配层接入。Collector 的 `cli/`、`mcp/`、队列、视频、入库和 Flomo 业务实现未修改。已有 `intervalMinutes=30` / 原生 `intervalSeconds=1800` 保留；观察周期独立为 30 秒，不能开启采集批次。
 
-首轮打包组合为 SDK `0.15.0-alpha.21`、longrun `0.2.0-alpha.5`、skill `0.8.5`。Collector 经标准 local 绑定运行全部 **164/164** 测试，skill 合成消费者 **59/59**，均无跳过。SDK 最低 Node 22.13 存储/Effects/observer **44/44**；新 observer 单项验证包括跨进程提交、全部提示丢失、主库静默替换、读事务一致性、批量引用与未变化事实无业务写入。longrun 审查修正后 **213/213** 候选测试通过，覆盖周期核对、partial 公平续页、全局失效停止后续操作、独立事件源/观察/投影健康与无 hook 的既有审核行为。最终干净 tarball 组合复验仍为 skill Node 22.13 下 **59/59**、Collector Node 24 下 **164/164**，两包 integrity 与安装 lock 一致。SDK [PR #27 发布 CI](https://github.com/imjszhang/js-superagent/actions/runs/46236050324) 已通过；本机 Core 与 SQLite 各 **154/154**、干净包验收单独通过。正式发布和本机采用记录另行补充。
+首轮打包组合为 SDK `0.15.0-alpha.21`、longrun `0.2.0-alpha.5`、skill `0.8.5`。Collector 经标准 local 绑定运行全部 **164/164** 测试，skill 合成消费者 **59/59**，均无跳过。SDK 最低 Node 22.13 存储/Effects/observer **44/44**；新 observer 单项验证包括跨进程提交、全部提示丢失、主库静默替换、读事务一致性、批量引用与未变化事实无业务写入。longrun 审查修正后 **213/213** 候选测试通过，覆盖周期核对、partial 公平续页、全局失效停止后续操作、独立事件源/观察/投影健康与无 hook 的既有审核行为。最终干净 tarball 组合复验仍为 skill Node 22.13 下 **59/59**、Collector Node 24 下 **164/164**，两包 integrity 与安装 lock 一致。SDK [PR #27 发布 CI](https://github.com/imjszhang/js-superagent/actions/runs/46236050324) 已通过；本机 Core 与 SQLite 各 **154/154**、干净包验收单独通过。正式发布和本机采用记录见下文。
 
 本机 SDK 全量并行检查原始结果为 1826 项中 1806 通过、9 失败、11 超时取消，未将其写成全绿。除 3 项依赖本机原生目录事件的已知失败外，其余 17 条失败/取消项所属的 13 个文件，以原超时串行复测 **100/100** 通过；未改期限或跳过用例。最终发布以独立 CI 和干净包校验为门槛。
 
@@ -196,10 +196,26 @@ SDK 正式发布工作流首轮准备检查为 1825/1826，既有 `jobs.test.mjs
 
 ### 组件发布与最终组合
 
-SDK `0.15.0-alpha.21` 的 [OIDC 工作流](https://github.com/imjszhang/js-superagent/actions/runs/46236724997) 第二次准备及发布成功，来源 `e4b56c9750e70578fe67762d307e8c79e85c13ad`。本地候选、工作流归档与 registry 包逐字节一致，SHA-256 为 `6176d4760b9ef2e7099736ec52d6141dfe90322c79f447eacf7df4033e314676`。npm 签名 audit 的 invalid/missing 均为空；已经密码学验证的 SLSA 内容与 source、main、publish.yml、同 run/attempt 2 一致。干净 registry 安装、公开 observer v1、缺状态拒绝和 CLI 无初始化检查通过。`alpha` 指向 alpha.21，历史 `latest` 保持 alpha.0；固定标签和 [Release](https://github.com/imjszhang/js-superagent/releases/tag/v0.15.0-alpha.21) 保留工作流原始归档与 manifest。此处只证明正式发布和包兼容，不证明本机已经采用。
+SDK `0.15.0-alpha.21` 的 [OIDC 工作流](https://github.com/imjszhang/js-superagent/actions/runs/46236724997) 第二次准备及发布成功，来源 `e4b56c9750e70578fe67762d307e8c79e85c13ad`。本地候选、工作流归档与 registry 包逐字节一致，SHA-256 为 `6176d4760b9ef2e7099736ec52d6141dfe90322c79f447eacf7df4033e314676`。npm 签名 audit 的 invalid/missing 均为空；已经密码学验证的 SLSA 内容与 source、main、publish.yml、同 run/attempt 2 一致。干净 registry 安装、公开 observer v1、缺状态拒绝和 CLI 无初始化检查通过。`alpha` 指向 alpha.21，历史 `latest` 保持 alpha.0；固定标签和 [Release](https://github.com/imjszhang/js-superagent/releases/tag/v0.15.0-alpha.21) 保留工作流原始归档与 manifest。发布记录补充 [PR #28](https://github.com/imjszhang/js-superagent/pull/28) 已经 CI 验证并合并，未移动固定发布标签或重新打包；本机采用另见下节。
 
 
 longrun `0.2.0-alpha.5` 经 [PR #6](https://github.com/imjszhang/js-longrun/pull/6) 的 macOS/Ubuntu × Node 22.13/24 四项 CI 验证，通过 [OIDC 工作流](https://github.com/imjszhang/js-longrun/actions/runs/46238989946) 首次发布成功，来源 `0a7a8d7a2c9a3a71b1001179c5077242797c7571`。最终本地、工作流和 registry 包一致，SHA-256 为 `e87cb2f9c2ead6df0c5f581c4506b4619d9fabd865c298aba351fe70e7cc7f7a`。独立签名及来源证明通过；干净安装确实复用同一个正式 SDK alpha.21，公开 reconciliation/partial v1 能力和缺状态拒绝通过。`alpha` 指向 alpha.5，历史 `latest` 保持 `0.1.0-alpha.2`；[固定 Release](https://github.com/imjszhang/js-longrun/releases/tag/v0.2.0-alpha.5) 保存原始归档及 manifest。
 
 
-skill [v0.8.5](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.8.5) 经 [PR #20](https://github.com/imjszhang/js-superagent-skill/pull/20) 发布，固定来源 `1778df354072fe83a43b42047422d155bb7dc105`；PR、main、tag CI 均通过，正式 registry 的 SDK alpha.21 + longrun alpha.5 组合 **59/59**，零跳过。Annotated tag、安装归档、SHA256SUMS 下载回验及 23 个安装源文件/模式全部一致。安装归档 SHA-256 为 `51616d848e2a2b89e3c1eed2ca2f6f63560419a5c75b65cc6a4b6468861e6e9c`。Collector 随仓库保存的 skill 副本与该发布内容一致，使用原有标准绑定入口；本机采用仍须单独执行并验证。
+skill [v0.8.5](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.8.5) 经 [PR #20](https://github.com/imjszhang/js-superagent-skill/pull/20) 发布，固定来源 `1778df354072fe83a43b42047422d155bb7dc105`；PR、main、tag CI 均通过，正式 registry 的 SDK alpha.21 + longrun alpha.5 组合 **59/59**，零跳过。Annotated tag、安装归档、SHA256SUMS 下载回验及 23 个安装源文件/模式全部一致。安装归档 SHA-256 为 `51616d848e2a2b89e3c1eed2ca2f6f63560419a5c75b65cc6a4b6468861e6e9c`。Collector 随仓库保存的 skill 副本与该发布内容一致，使用原有标准绑定入口；`.agents/skill-sources.json` 同步准确 tag/commit，并重新比对全部 23 个文件及执行位。
+
+### 本机标准升级与自然核对验收
+
+以下时间均为 2026-11-29 北京时间。Collector [PR #2](https://github.com/imjszhang/js-knowledge-collector/pull/2) 已合并为 `4aac96abfe9b8954cc81c955b4167ab4a446dff3`，本机代码采用该提交；最终候选与合并版本的业务代码一致。
+
+- 16:01 完成原服务停止、进程退出及数据库占用核验，保存一致备份，再通过正式入口卸载服务注册。随后安装已验包的 SDK alpha.21、longrun alpha.5 和 skill v0.8.5，使用标准 `bind --source global --replace` 重绑。Node 24.22.1、飞书 SDK 1.76.0、原 wrapper、环境及运行身份均保留。
+- 16:02:22 按原参数重装并保持停止，比较停机基线：运行库、文章库、任务库和调度库的业务行摘要一致，配置与环境一致。`schedule.intervalMinutes=30`、原生 `intervalSeconds=1800`、独立 `reconcileIntervalSeconds=30` 已分别核验。
+- 16:03:17 恢复原来两个服务均运行的意图。部署及验收没有调用手动 tick、collect、retry、补发或重放历史链接；只读验收未调用 SDK `.init()`。
+
+独立只读观察窗口为 **16:04:39–16:07:12**。三份快照均为同一个 watcher run/PID，完整核对成功时间依次为 **16:04:17.777 → 16:05:37.153 → 16:07:04.666**，三次采样的最后触发原因均为 `periodic`；这些是采样读到的最近成功时间，不是每次核对的完整时间序列。健康检查始终通过：事件源为 advisory 且无错误，观察状态为 fresh，派生同步为 complete。标准绑定准确版本、实际 ESM 解析为同一个 SDK peer、skill 版本及两个不同频率均通过复核。
+
+16:08:41 另行通过公开 `service health` 复核 SDK 服务：healthy，心跳年龄约 3.6 秒、宿主及服务子进程均存活、活跃故障与模型等待均为 0；飞书 live 为 ready/healthy，history 为 healthy，失败范围为 0。该检查没有发送消息或触发历史回放；连接健康不代替指定消息的平台回执。
+
+观察期间业务 round 保持 6，6 份已有报告均为 `ticket_completed`，原 tick 记录、业务 `lastCheckedAt`、`lastBatchId` 和 settlements 数均未变化。这证明自然快核对持续执行且没有提前开启采集批次；不证明新的报告状态变更或新通知已经送达。用户随后已提交新的网页和视频样本，本轮真实链路正在等待自然批次验证，上文 alpha.20 的成功记录保留其原验证范围。
+
+一致备份、阶段回执和独立验收原始记录保存在本机私有维护目录 `~/.js-superagent-maintenance/collector-reconcile-alpha21-20261129/`；其中 `independent-readonly-validation/result.json` 记录上述检查。配置、凭据、运行库及原始私聊数据未提交到 Git。发布和离线候选证据与实际部署证据分别保留。

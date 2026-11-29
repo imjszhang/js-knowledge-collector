@@ -2,7 +2,7 @@
 
 `js-superagent-startup-timeout.patch` 基于上游 `imjszhang/js-superagent` 的提交 `20b2b78b762df8d03371a0d0ff0094f927c1fe1f`（`0.15.0-alpha.19`）。这是本项目先行部署的本机补丁。上游 [PR #24](https://github.com/imjszhang/js-superagent/pull/24) 已通过完整 CI 并合并，修复已包含在正式 [0.15.0-alpha.20](https://github.com/imjszhang/js-superagent/releases/tag/v0.15.0-alpha.20) 中，发布来源提交为 `4e798d4c6a385a7065fd52d6cadb7712fab2ff85`。此 patch 保留为历史来源证据，不需要再次应用到 alpha.20；本机采用结果在项目验证记录中单独记录。
 
-2026-11-29 11:57（北京时间）本机已完成正式 alpha.20 与 skill v0.8.4 的标准升级恢复，11:58 服务及飞书连接检查正常。升级前已保存并核验旧修补包实物备份，原环境、入口参数和每 30 分钟设置保持；新的真实业务 C2 正在跟踪，详见 [VALIDATION.md](../VALIDATION.md)。
+2026-11-29 11:57（北京时间）本机完成正式 alpha.20 与 skill v0.8.4 的标准升级恢复，随后 C2 网页、视频、Flomo 和飞书真实链路验证通过。16:03:17 已进一步标准升级至 SDK alpha.21、longrun alpha.5 和 skill v0.8.5，保留已发布的启动超时能力，无须重打本地补丁。原环境、入口参数和每 30 分钟设置保持；本轮自然状态核对与新链接验收范围详见 [VALIDATION.md](../VALIDATION.md)。
 
 补丁 SHA-256：`adb6cb304d4ecaa0e00dd22c6efd9fa63d8305e6488d43ac2877589c217626a7`。
 
@@ -13,7 +13,7 @@
 
 先行部署时，安装包的 `package.json` 使用 `x-js-local-patches` 记录补丁及文件摘要；基础版本仍显示 `0.15.0-alpha.19`，不能据此将该本机包视为未修改的 registry 包。当时部署前已停止共享组件的全部已知使用者并备份，按标准服务卸载、组件重绑、原 wrapper 重装流程恢复。采集仍为每 30 分钟，模型设置未调整。
 
-重新安装未修补的 alpha.19 npm 包会覆盖本机补丁。alpha.20 的发布包已经核验包含该修复；升级仍须保留旧修补包的实物备份和补丁来源，并按 skill 的停止、备份、重绑和恢复流程执行。若需回退，应使用已备份的修补包，不能用同名 registry alpha.19 替代。不要在服务运行期间直接覆盖组件文件。
+以下回退说明仅指当时 alpha.19 → alpha.20 切换：重新安装未修补的 alpha.19 npm 包会覆盖本机补丁。alpha.20 的发布包已经核验包含该修复；旧修补包的实物备份和补丁来源应保留。当时如需回退，应使用已备份的修补包，不能用同名 registry alpha.19 替代。当前 alpha.21 部署须依据本轮备份和组件兼容组合决定恢复方案，并按 skill 的停止、备份、重绑和恢复流程执行；不要在服务运行期间直接覆盖组件文件。
 
 仅在复现历史补丁时，在原上游基线源码目录可用 `git apply --check <补丁路径>` 检查基线，再应用补丁并执行：
 

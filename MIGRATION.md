@@ -22,16 +22,17 @@ flowchart LR
 - 每轮结果冻结在 `collection_batches` / `collection_batch_items`。采集失败、摘要失败、Flomo 不确定分别呈现；发送状态不确定时不自动重发。
 - js-longrun 定时器负责唤起；业务路由负责 30 分钟到期判断。机器休眠会延迟，不补跑积压的多个时间槽。`timeZone` 用于展示，实际间隔按时间戳计算，不是固定整点 cron。
 - `collection-schedule.db` 只保存业务到期时间和报告回执，采集任务唯一来源仍是 `jobs.db`。报告提交结果不明时保持待核对，凭精确 hostReference 恢复，不盲目再发一张工单。
+- 已有报告的状态通过公共只读 observer 和 longrun 通用 `reconcile` 路由同步。文件事件只作快速提示，独立 30 秒核对补偿静默遗漏；它不会调用采集、转写或 Flomo，Collector 核心不依赖这套组件。
 - 组内即时入队回执与批次汇总不同；批次汇总发给配置的项目 operator，未实现任意群群发。工单完成不等于消息已送达，后者查 Superagent replies 诊断。
 - `tags`、`note`、`autoTags` 保留在任务和批次快照，不新增文章标签表或自动打标能力。
 
 ## 安装与绑定
 
-当前核验版本：skill `v0.8.3`，js-superagent `0.15.0-alpha.19`，js-longrun `0.2.0-alpha.4`，飞书 SDK `1.76.0`。来源记录在 `.agents/skill-sources.json`。绑定保存于用户运行目录，不提交到 Git。
+当前核验并部署版本：skill `v0.8.5`，js-superagent `0.15.0-alpha.21`，js-longrun `0.2.0-alpha.5`，飞书 SDK `1.76.0`。来源记录在 `.agents/skill-sources.json`，发布与本机采用证据见 [VALIDATION.md](VALIDATION.md)。绑定保存于用户运行目录，不提交到 Git。以下为首次部署示例。
 
 ```sh
 npm ci
-npm install -g js-superagent@0.15.0-alpha.19 js-longrun@0.2.0-alpha.4 @larksuiteoapi/node-sdk@1.76.0
+npm install -g js-superagent@0.15.0-alpha.21 js-longrun@0.2.0-alpha.5 @larksuiteoapi/node-sdk@1.76.0
 node .agents/skills/js-superagent-skill/scripts/components.mjs --project "$PWD" bind --source global
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" init --workspace auto --driver codex-app-server --codex-path /absolute/compatible/codex
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" upgrade
@@ -40,7 +41,7 @@ node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PW
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" setup check --check-connections
 ```
 
-以上 `init` 仅首次部署执行；已有部署保留身份。升级前停止使用同一共享包的服务。新建状态可能仍是基础 schema 9，需公开 `upgrade` 到 schema 15 后才能同步技能知识，不能手改 schema 或技能兼容表。
+以上 `init` 仅首次部署执行；已有部署保留身份。升级共享包前停止受影响服务、核验退出并一致备份，再用原绑定正式卸载服务注册；准确版本安装完成后以 `bind --source global --replace` 重绑，按原 wrapper、环境及参数重装，核验状态后恢复原运行意图。首次 `init` 不代表观察能力已经就绪，仍须通过公开 `upgrade` 完成所需 schema 15 及身份升级后再同步技能知识，不能手改 schema 或技能兼容表。
 
 Codex 必须支持 Superagent 要求的隔离能力。实测 Homebrew Codex 0.135.0 缺少 `plugin_discovery_prefetch` 标志，模型调用前即被拒绝；本机 ChatGPT 附带的 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex` 0.171.0-alpha.13.2 已通过隔离入队实测。其他机器以实际能力检查为准，不移除隔离要求。
 
@@ -143,7 +144,7 @@ try {
 
 这段代码用于明确配置，不能作为只读诊断。然后用上游技能包装入口 `knowledge sync` 和 `setup check --check-connections` 核验。飞书开放平台还需 bot 读取群历史、私聊及发送消息权限、长连接消息事件与卡片回调，发布并完成审核后进行真实链路验收。
 
-在准确版本 js-superagent `0.15.0-alpha.19` 中，`setup check` 的 `feishu-policy` 仍读取旧 `policy:current`，可能对通过 `configureCoordinator` 正确保存的准入行误报缺失。用公开 `coordinator status` 核对实际 `settings.policy.sourceRows`，再结合原生服务健康和真实消息验收判断；不要手写旧状态或修改共享包只为消除警告。
+在已核验的 js-superagent `0.15.0-alpha.19` 及 `0.15.0-alpha.21` 中，`setup check` 的 `feishu-policy` 仍读取旧 `policy:current`，可能对通过 `configureCoordinator` 正确保存的准入行误报缺失。用公开 `coordinator status` 核对实际 `settings.policy.sourceRows`，再结合原生服务健康和真实消息验收判断；不要手写旧状态或修改共享包只为消除警告。
 
 仅使用操作者私聊时，可以把 `chats` 配为真实的 `{ "chatId": "oc_PRIVATE_CHAT", "type": "p2p", "mode": "all" }`，sourceRows 同样精确限定这个会话和操作者。它同时提供私聊历史补收，不需要为了满足非空 chats 而创建一个无用群。通过已授权的连接测试消息可以取得实际 `chat_id`，同 App 的消息详情 `sender.tenant_key` 可核对租户；不必只为读取该标识额外申请企业信息权限。私聊不需要群历史权限，但消息历史读取仍应以 bot 身份实际验证。操作者表单/按钮回调另行验收，普通消息接通不代表卡片回调已经接通。
 
@@ -151,10 +152,10 @@ try {
 
 ```sh
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" service install
-node adapters/longrun.mjs --config /absolute/config.json service install --interval-seconds 1800 --open-rounds true
+node adapters/longrun.mjs --config /absolute/config.json service install --interval-seconds 1800 --reconcile-interval-seconds 30 --open-rounds true
 ```
 
-longrun wrapper 会固定自身入口、项目路径、配置路径和绑定的 Node；不能替换为没有业务路由的通用 CLI。js-longrun `0.2.0-alpha.4` 的通用任务新增 `intervalMinutes` / `minIntervalMinutes`，最小 5 分钟，并兼容原小时字段。本项目的采集业务路由继续使用 `schedule.intervalMinutes:30`，原生后台检查间隔为 1800 秒。
+longrun wrapper 会固定自身入口、项目路径、配置路径和绑定的 Node；不能替换为没有业务路由的通用 CLI。js-longrun 从 `0.2.0-alpha.4` 起支持通用任务 `intervalMinutes` / `minIntervalMinutes`，最小 5 分钟，并兼容原小时字段；`0.2.0-alpha.5` 增加独立报告状态核对。本项目的采集业务路由继续使用 `schedule.intervalMinutes:30`，原生业务 tick 间隔为 1800 秒，状态核对为 30 秒。
 
 完成飞书实测后设置 `schedule.enabled:true`；需要操作者批次通知时同时设 `schedule.notify:true`。然后：
 
@@ -178,6 +179,8 @@ node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PW
 ```
 
 日常暂停后续批次：`longrun.mjs ... pause knowledge-collection`，当前项目处理完成后停；恢复使用 `resume knowledge-collection`。`service stop` 停止该后台并关闭自动启动，`service start` 才重新启用。停止 longrun 不会撤回已提交的报告工单。
+
+暂停或禁用采集不会阻止 watcher 核对已有报告；`notify:false` 阻止新报告提交，已提交报告的回执仍继续核对。核对失败与采集失败分别显示：心跳存活不等于状态新鲜，健康检查会分别呈现事件源错误、完整核对时间和派生同步结果。数据库身份变更或观察会话失效会进入原 CLI 的排空退出及服务重启流程；缺库、身份冲突仍需公开恢复，不能用诊断 `.init()` 补建。Collector 不增设另一条轮询循环。
 
 `node cli/batch.js --config ...` 是明确手动处理一批，绕过到期判断；不要为状态查询执行它。`LONGRUN_OPEN_ROUNDS=1 node adapters/longrun.mjs --config ... tick knowledge-collection` 会检查业务是否启用和到期；手动 tick 通过不等于系统定时器已经验证。
 
