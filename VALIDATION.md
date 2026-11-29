@@ -61,14 +61,12 @@ git diff --check
 
 ## 真实对话证据
 
-成功运行的临时证据目录：
-
-`/var/folders/3b/8v_y5h1150zbc_f3yx4gg_500000gn/T/knowledge codex acceptance L0XW7I`
+成功运行的临时证据保存在本机私有验收目录；公开记录不包含个人目录或随机任务标识。
 
 - `events.jsonl`：真实 `knowledge_collect/search/get/export/enqueue/job_status` 调用及结果。
 - `answer.md`：Codex 的验收回复。
 - 临时 SQLite 文章数量为 3；导出 Markdown 存在。
-- 后台任务 `8a3dc2bd-99ce-4831-9824-41da50d849bc` 达到 `succeeded/completed`。
+- 后台任务达到 `succeeded/completed`。
 - 当前搜索范围是标题和摘要；测试内容仅正文包含 MCP 时返回 0 条，改按标题“本地”搜索得到 1 条并读取正文。未声称支持全文或向量检索。
 
 测试夹具允许清理，复验请重新运行脚本，不依赖这些随机 ID。
@@ -81,9 +79,7 @@ git diff --check
 
 已使用 plugin-creator 默认个人 marketplace 流程创建登记，并执行 `codex plugin add js-knowledge-collector@personal`。
 
-- 源插件：`/Users/jszhang/plugins/js-knowledge-collector`
-- 安装缓存：`/Users/jszhang/.codex/plugins/cache/personal/js-knowledge-collector/1.1.0`
-- marketplace：`/Users/jszhang/.agents/plugins/marketplace.json`
+- 源插件位于用户私有插件目录；安装缓存对应 `personal/js-knowledge-collector/1.1.0`，登记在用户的个人 marketplace。
 - 已从安装缓存执行 doctor，使用独立临时数据目录，数据库可用。未修改已有知识库或启动常驻 worker。
 - 发行包：`dist/js-knowledge-collector-1.1.0.tgz`（源代码包，不含 node_modules；目标机器需 setup）。
 
@@ -122,3 +118,49 @@ Flomo 成功判定收紧为 HTTP 2xx 且业务码 `code:0`；持久化回执只�
 - `npm test`：151/151 通过，包含通知状态与 Flomo 回执修复后的全部回归。并行依赖安装曾触发短租约夹具超时；将该测试租约放宽至 1500 ms、等待延长至 3200 ms 后通过，仍覆盖跨越两次租约的续租，生产租约配置不变。
 - `npm run test:plugin`：2/2 通过，覆盖仓库外构建、锁定依赖安装、MCP 启动及重装数据保留。
 - `git diff --check`：通过。
+
+## 2026-11-29 知乎接单启动超时修复
+
+- 00:58:06 和 00:58:27 的两条私聊链接均已被飞书入口保存。第一条建立工单后 `thread/start` 超时；第二条在协调阶段 `thread/resume` 超时，尚未建单。只读检查确认两条当时均未入采集队列。
+- 第一条单独重试仍失败，重启接单服务后也复现，因此不能将问题归因于连续发送链接或采集队列并发。没有观察到数据库锁冲突。
+- 在独立状态目录中测试原工作区、工具、策略、原生监督进程及后台环境，只执行启动，不发送业务 turn。后台探针到达启动 checkpoint 分别约 21.4 秒和 29.6 秒，说明原 30 秒上限余量很小；未证明每次生产超时的内部阻塞原因。成功探针也出现相同的原生日志尾部和空 sessions，不能用这些现象认定预热卡死。
+- 本机部署 `js-superagent 0.15.0-alpha.19` 的显式本地补丁：`thread/start` 和 `thread/resume` 默认等待最多 120 秒，普通 RPC 仍为 30 秒，原总时限与取消规则保持。补丁来源、摘要、回归和重新安装边界见 [patches/README.md](patches/README.md)。这不是已发布的 npm 新版本。
+- 上游源码候选 build、typecheck、69 项定向测试通过；受控子进程覆盖超过 30 秒的启动／恢复、普通 RPC 上限、启动预算、整轮超时及取消后的进程退出。未以这些离线测试冒充真实飞书验收。
+- 安装前停止并核对所有已知共享组件使用者退出，保存原组件、部署配置及一致 SQLite 备份；通过正式卸载服务、重绑组件、原 wrapper 重装恢复。组件检查无漂移，模型未调整；`intervalMinutes=30`、`intervalSeconds=1800`、采集及通知均继续启用。一次性诊断 LaunchAgent 已卸载。
+- 01:43 第一条沿原工单恢复，真实 `knowledge.receipt.json` 与 SQLite 均确认新增 1 条、重复 0 条，状态为 `pending/queued`；01:44 实际回读飞书确认入队回执送达。Flomo 在入队请求中启用，尚不能据此声称推送完成。
+- 01:44 通过 `coordination retry` 恢复第二条原消息，保留来源、原文与失败历史；01:46 正常建单并完成入队，新增 1 条、重复 0 条；01:47 实际回读飞书确认第二条入队回执送达。SQLite 核对两条目标各只有一个任务，均等待定时批次，没有手动执行采集或重复推送 Flomo。
+- 本次证明本机补丁部署后的原请求恢复与回执送达；未宣称已消除所有原生启动延迟原因。基础组件仍为带有来源记录的本地修补版本，正式上游 PR／npm 发布尚未进行。
+
+## 2026-11-29 通用调度正式发布与 Collector 标准升级
+
+本节更新上述先行补丁之后的上游交付事实；历史接单恢复记录保持原时间语义。Runtime 与 Skill 已正式发布，Collector 标准升级 C1 已完成，新的真实业务验收 C2 正在跟踪。
+
+- [Runtime PR #24](https://github.com/imjszhang/js-superagent/pull/24) 与 [PR #25](https://github.com/imjszhang/js-superagent/pull/25) 均已通过 CI 并合并。`0.15.0-alpha.20` 包含默认 120 秒的 Codex 启动/恢复上限，以及提交后合并唤醒、SQL 筛选、空队列不领取/占位和通知按变化同步。普通 RPC 上限仍为 30 秒，工作兜底检查改为默认 2 秒。
+- 正式全量 CI：Runtime 1811 项、core 154 项、SQLite 154 项全部通过，均为 0 失败；最低 Node 的定向检查及 skill/Collector 组合计数在下方分别记录。
+- [OIDC 发布工作流](https://github.com/imjszhang/js-superagent/actions/runs/46220988410) 成功发布 npm `js-superagent@0.15.0-alpha.20`。发布提交及 annotated tag 指向 `4e798d4c6a385a7065fd52d6cadb7712fab2ff85`；[GitHub Release](https://github.com/imjszhang/js-superagent/releases/tag/v0.15.0-alpha.20) 保留原始 tgz 和 manifest。registry integrity、签名、来源证明与干净消费者安装均核验通过；来源证明绑定该提交及官方发布工作流。
+- 最终候选源码为 `308bd47fbdf4770f7f99bfc1614f9c138ea6e071`。候选、CI、发布工作流产物和 registry tgz 字节一致，SHA-256 为 `919b445911c50e448668997b7e7139bfcfd668bd46ce9ea1a107b20fb8f1cf60`。候选验证因此对应实际发布字节；不是仅按版本字符串推断采用了同一实现。
+- P4/C0 在标准绑定下验证准确组合：通用 skill 测试 59/59、Collector 完整回归 151/151，均无跳过。实际导入路径及 longrun 的 peer 解析均指向被测 alpha.20 包。longrun 保持 `0.2.0-alpha.4`，飞书 SDK 保持 `1.76.0`。
+- 最低 Node `22.13.0` 的候选组件绑定/公开 Harness 检查 1/1 通过；Store/Effects 定向组在 Node `22.13.0` 与 `24.22.1` 均为 29/29，包含 SQLite 返回含 NUL 键时的字面前缀兼容修复。这不是对所有测试在最低 Node 上执行过的声明。
+- alpha.19 → alpha.20 → alpha.19 的离线状态往返通过，保留项目身份、排队工单、材料设置和协调者知识；采用标准组件替换绑定。此结果覆盖既有配置和排队工作，不代表活动原生会话或任意新配置可无条件降级；本机回退仍须保留实际修补过的 alpha.19 包。
+- [Skill PR #19](https://github.com/imjszhang/js-superagent-skill/pull/19) 已合并，两组 Node `22.13.0` CI 均为 59/59；正式 [v0.8.4](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.8.4) 指向 `7ab7fb03348194c08ea21ce8560863fb31677309`，代码树与已验证候选一致。
+- 本机环境限制另行保留：`fs.watch` 探针未收到事件，三个文件监视测试在原基线与新版本均失败；升级后最小探针等待 1.5 秒仍为 0 事件，正式 CI 全部通过。上述定向和隔离验证有成功证据，但不能将本机整套运行库测试描述为全绿，也不能以 watcher ready 代替文件事件验收。
+
+Collector 的核心 CLI、MCP、队列、有限批次、入库、Flomo 和视频业务不依赖 skill、Superagent 或 longrun。隔离验证中，不安装该自动化体系仍可完成 CLI/MCP 入队、有限批次处理和入库；自动化依赖仅在标准适配层。此次没有增加 Collector 专用运行时分支，也没有更改采集业务源码或 archive 项目。每 30 分钟仍是 Collector 的业务设置，longrun 部署参数仍为 `intervalSeconds=1800`；Runtime 的 2 秒兜底不启动或缩短业务批次。
+
+本轮只交付 P0/P1 及相关 P4/P5/C0/C1；进程监护 P2、绝对预算 P3、减少重复语义判断的路由 R 均未实施。上述发布、隔离验证和升级没有触发生产链接重抓、历史重试或额外外发测试。
+
+### 本机采用（C1，北京时间）
+
+- 11:55 停止服务并核验原进程退出；保存私有一致备份，包含实际修补过的 alpha.19 包并核对整树摘要，SQLite 使用 backup API 并通过 `quick_check`。随后先通过旧绑定卸载服务，再替换组件。
+- 安装正式 npm `js-superagent@0.15.0-alpha.20` 与已发布 skill `v0.8.4`，通过标准 `bind --source global --replace` 重新绑定，再按原 wrapper、环境和选项重装；11:57 恢复原运行意图。安装绑定为 alpha.20、longrun `0.2.0-alpha.4`、飞书 SDK `1.76.0`，实际 longrun peer 解析到同一个全局 Runtime 包。
+- 原服务环境、入口参数和配置文件摘要一致，`schedule.intervalMinutes=30`、`intervalSeconds=1800` 保持。业务知识库与任务库全部表的行值摘要均与维护备份一致；13 条历史 `needs_review` 未处理，`pending=0`。
+- 11:58 服务检查为 healthy，服务 wrapper 与运行子进程均存活；飞书 live 为 ready、history 为 healthy，longrun watcher 为 ready、定时入口已加载。此项证明升级恢复与连接状态，不代替新业务批次验收。
+- 独立部署复核通过 366 个检查项，其中 326 项为发布文件字节比对；此处为核对项数，不作为自动化测试数量。
+
+### 真实业务（C2，前半段通过，后半段跟踪中；北京时间）
+
+- 用户 11:59 通过原机器人私聊提交新的网页和视频链接。网页于 12:01:38.889、视频于 12:03:06.372 写入 Collector，各新增 1 条、重复 0 条；两个任务均为 `pending/queued`，Flomo 已启用，等待自然批次。
+- 网页 12:03、视频 12:04 的最终入队通知已通过 Lark 实际回读，各送达一次。框架对应飞书回执均为 `sent`，与实际消息一致；没有待发、失败、丢弃回执或残留通知 effect。此项确认的是入队及入队回执送达，不是采集完成通知。
+- 网页结果协调曾因上下文变化进行两次 stale 重评，最终于 12:03:56.585 完成；视频结果协调于 12:04:15.591 完成。已观察到的回执延迟包含这段重评过程，最终通知没有丢失。多轮语义流程仍然保留，其优化属于未实施的后续 R。
+
+预计下一次自然 tick 为 12:27:54，记录时尚未发生；本轮采集、视频转写、入库、Flomo 推送与飞书批次通知尚未完成验收。继续等待原 30 分钟计划，不手动开启批次或重放历史任务。C1 检查时可见的定时观察为 11:48（03:48 UTC），早于本次升级，未计作升级后的自然 tick 成功证据。

@@ -1,0 +1,2 @@
+# Preserve unified-diff context markers in archived patch evidence.
+patches/*.patch whitespace=-blank-at-eol

@@ -43,7 +43,7 @@ node <skill>/scripts/components.mjs --project <root> bind --source local
 
 缺失 Node 时按宿主平台与现有管理器安装满足所有已选组件 engines 的版本；不要替换正在使用的系统默认 Node。飞书 CLI 已可用则复用；缺失时查官方安装说明和 engines 后，按准确版本安装 `@larksuite/cli`。模型 CLI 与 lark-cli 沿各自配置检测，不把它们的存在当作 SDK 导入成功。
 
-历史已验证组合（2026-11-11）为 superagent 0.14.0-alpha.4、longrun 0.1.0-alpha.2、agent-runtime 0.2.2；它只作为历史基线。0.7.6 的运行事实组合为 superagent 0.15.0-alpha.16 与 longrun 0.2.0-alpha.1；0.7.7 增加 alpha.17 的精确包布局支持。0.8.1 增加 alpha.18 的精确布局支持及绑定锁崩溃恢复，部署组合核对 longrun 0.2.0-alpha.3。0.8.2 增加 alpha.19 的精确布局支持，飞书接入采用一项目一 App，配合运行包的跨项目占用检查；其他组件沿用已验证的兼容版本。0.8.3 补充 longrun `0.2.0-alpha.4` 的分钟间隔用法，最短 5 分钟；部署时同时核对后台检查间隔和每周额度。准确兼容矩阵以 `scripts/compatibility.mjs` 为准；开发依赖的旧版本用于回归，不能当作新部署推荐。候选构建、正式发布、协议验证和目标部署分别验收。
+历史已验证组合（2026-11-11）为 superagent 0.14.0-alpha.4、longrun 0.1.0-alpha.2、agent-runtime 0.2.2；它只作为历史基线。0.7.6 的运行事实组合为 superagent 0.15.0-alpha.16 与 longrun 0.2.0-alpha.1；0.7.7 增加 alpha.17 的精确包布局支持。0.8.1 增加 alpha.18 的精确布局支持及绑定锁崩溃恢复，部署组合核对 longrun 0.2.0-alpha.3。0.8.2 增加 alpha.19 的精确布局支持，飞书接入采用一项目一 App，配合运行包的跨项目占用检查；其他组件沿用已验证的兼容版本。0.8.3 补充 longrun `0.2.0-alpha.4` 的分钟间隔用法，最短 5 分钟；部署时同时核对后台检查间隔和每周额度。0.8.4 增加 superagent `0.15.0-alpha.20` 的精确布局支持，继续搭配 longrun `0.2.0-alpha.4`；调度优化和 Codex 启动请求上限随运行包提供，不改变业务批次间隔。准确兼容矩阵以 `scripts/compatibility.mjs` 为准；开发依赖的旧版本用于回归，不能当作新部署推荐。候选构建、正式发布、协议验证和目标部署分别验收。
 
 ## 共享组件与已有项目迁移
 
@@ -89,7 +89,7 @@ node <skill>/scripts/project-agent.mjs --project <root> service health
 
 新工单需要隔离时显式选择 `--workspace auto`；默认 in-place 不能被描述成独立工作区。SDK `.init()` 可能创建或迁移状态，不用它做“无副作用的安装检查”。
 
-需要调查当前项目含未提交文件时，按[项目材料与执行环境](materials.md)配置受控材料入口。`auto` 的 Git worktree 内容来自提交，不能用它证明源项目实时情况。本适配器支持 js-superagent 0.15.0-alpha.0、0.15.0-alpha.1、0.15.0-alpha.2、0.15.0-alpha.3、0.15.0-alpha.4、0.15.0-alpha.5、0.15.0-alpha.6、0.15.0-alpha.7、0.15.0-alpha.10、0.15.0-alpha.11、0.15.0-alpha.12、0.15.0-alpha.13、0.15.0-alpha.14、0.15.0-alpha.15、0.15.0-alpha.16、0.15.0-alpha.17 的材料包布局，材料合同使用 schema 15；部署前核对实际发布及公开 capability，不因技能升级自动替换上面的已部署组合。执行目录、材料来源、协调者知识分别验收。新增飞书群按[群接入检查](feishu.md)核对接收、准入、材料读取者与输出目的地，不能仅凭机器人已入群完成部署。
+需要调查当前项目含未提交文件时，按[项目材料与执行环境](materials.md)配置受控材料入口。`auto` 的 Git worktree 内容来自提交，不能用它证明源项目实时情况。本适配器支持 js-superagent 0.15.0-alpha.0、0.15.0-alpha.1、0.15.0-alpha.2、0.15.0-alpha.3、0.15.0-alpha.4、0.15.0-alpha.5、0.15.0-alpha.6、0.15.0-alpha.7、0.15.0-alpha.10、0.15.0-alpha.11、0.15.0-alpha.12、0.15.0-alpha.13、0.15.0-alpha.14、0.15.0-alpha.15、0.15.0-alpha.16、0.15.0-alpha.17、0.15.0-alpha.18、0.15.0-alpha.19、0.15.0-alpha.20 的材料包布局，材料合同使用 schema 15；部署前核对实际发布及公开 capability，不因技能升级自动替换上面的已部署组合。执行目录、材料来源、协调者知识分别验收。新增飞书群按[群接入检查](feishu.md)核对接收、准入、材料读取者与输出目的地，不能仅凭机器人已入群完成部署。
 
 配置接口有 revision 参数时，先读当前设置再按版本更新。启用 managed jobs 需要宿主提供可信 profile/工具目录；单工单限制只能收紧项目能力。
 

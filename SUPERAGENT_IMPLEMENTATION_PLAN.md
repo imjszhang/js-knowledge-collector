@@ -1,0 +1,283 @@
+**本轮 Superagent 调度修复与 Collector 接入实施计划**
+
+2026-11-29 修订。实施分成两条交付线：`js-superagent-skill` 及其组件交付启动超时补丁和通用调度修复；`js-knowledge-collector` 作为消费者，通过原有适配层验证并采用兼容版本。组件能够独立测试和发布，Collector 的业务规则与数据继续由项目自己管理。
+
+本轮范围确定为发布批次 A：整理已有启动超时补丁 P0，完成宿主调度优化 P1，进行体系兼容验证 P4 和组件发布 P5；Collector 的候选验收 C0、升级 C1 与真实验收 C2 分别交付。进程监护 P2、执行预算 P3 和通用显式路由 R 是后续工作，不混入本轮实现或验收承诺。组件已正式发布、C0/C1 已完成，C2 跟踪进行中；下方状态记录区分源码、发布与本机采用，后文保留原实施边界。
+
+**实施进度（2026-11-29）**
+
+- A0～A3 已完成：[启动超时 PR #24](https://github.com/imjszhang/js-superagent/pull/24)、[通用调度 PR #25](https://github.com/imjszhang/js-superagent/pull/25) 均已通过 CI 并合并。正式版本包含原启动超时能力、提交后唤醒、SQL 筛选、空队列只读检查和通知按变化同步；默认兜底检查为 2 秒。
+- A4/C0 已通过：最终候选源码 `308bd47fbdf4770f7f99bfc1614f9c138ea6e071` 对应的准确绑定组合，skill 59/59、Collector 151/151，均无跳过；longrun 实际 peer 解析到同一候选包。alpha.19/alpha.20 的离线配置与排队工单状态往返通过。Collector 核心在不安装自动化体系的隔离目录仍可通过 CLI/MCP 入队、有限批次处理与入库。
+- A5 Runtime 已完成：[js-superagent 0.15.0-alpha.20](https://github.com/imjszhang/js-superagent/releases/tag/v0.15.0-alpha.20) 经 [OIDC 发布工作流](https://github.com/imjszhang/js-superagent/actions/runs/46220988410) 发布，来源提交 `4e798d4c6a385a7065fd52d6cadb7712fab2ff85`。候选、CI、发布产物与 npm registry 包字节一致，签名、来源证明及干净安装均已核验。
+- A5 Skill 已完成：[PR #19](https://github.com/imjszhang/js-superagent-skill/pull/19) 合并前两组 Node 22.13 CI 均为 59/59；[v0.8.4](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.8.4) 已发布，来源提交 `7ab7fb03348194c08ea21ce8560863fb31677309`，代码树与通过验证的候选一致。longrun 保持 0.2.0-alpha.4，无需业务兼容改动。
+- C1 本机升级已完成：北京时间 11:55 停止服务、核验退出并一致备份，按旧绑定卸载后安装准确版本、标准重绑和原参数重装，11:57 恢复。11:58 核验 Superagent healthy、飞书 live ready/history healthy、longrun watch ready/tick loaded；原环境、入口参数、配置文件及知识库/任务库行值保持，30 分钟/1800 秒不变。
+- C2 前半段已通过：用户新发的网页和视频分别于 12:01:38.889、12:03:06.372 持久入队，各新增 1、重复 0；12:03、12:04 的最终入队通知均从飞书实际回读，各送达一次。两项仍为 pending/queued，Flomo 已启用但未发送。预计 12:27:54 的升级后自然 tick 尚未发生，采集、转写、入库、Flomo 和批次通知继续跟踪；已有升级前定时观察不计作本轮证据。具体证据见 [VALIDATION.md](VALIDATION.md)。
+
+**本轮执行清单**
+
+| 顺序 | 在哪里做 | 具体交付 | 完成后可证明什么 |
+| --- | --- | --- | --- |
+| A0 | js-superagent | 核对基线，单独整理现有 startupTimeout 补丁和回归 | 正式版本保留已采用的启动上限，不丢失本地补丁 |
+| A1 | js-superagent | SQL 查询/索引、Effects 只读预检、事务内领取与恢复 | 空队列不再为找任务创建领取事务或执行占位 |
+| A2 | js-superagent | afterCommit、明确事件唤醒、合并调度、start/stop 生命周期 | 新工作提交后及时分派，连续输入不丢，旧回调不能在重启后复活 |
+| A3 | js-superagent | 后台通知按变化同步、控制查询优化；完成时序回归后切换默认兜底 | 减少历史全表扫描，仍可补齐通知、处理管理请求和到期工作 |
+| A4 | skill 体系 | 独立包检查、合成消费者、skill/longrun 组合与升级兼容 | 通用组件在没有 Collector 的环境中可安装、测试、发布 |
+| A5 | 组件仓库 | 按发布流程产出准确版本和来源证据 | 组件已经发布；不据此宣称 Collector 已升级 |
+| C0→C1→C2 | Collector 项目 | 候选合同验收、准确绑定升级、原入口真实业务观察 | 项目保留独立核心、原状态及 30 分钟规则，并逐项确认采用结果 |
+
+A0 是独立补丁提交；A1～A3 构成调度 PR 的可审查提交。A4 是 A5 的前提；C0 可在候选包产生后并行，C1 必须等待 C0 和 A5，C2 在恢复原部署后观察自然批次。每一层的失败都记录在该层：组件测试失败阻止发布，Collector 兼容失败阻止本项目升级，业务外部依赖故障不能被写成组件发布失败或成功证据。
+
+本轮预期收益限于减少宿主空转、改善新任务调度与通知检查开销。模型冷启动耗时、固定 grace 尾等待和重复语义评估仍按现状存在，分别由独立专项、P2 和 R 处理；本轮不承诺“发链接立即入队”或减少模型调用次数。
+
+**1. 职责边界与检查基线**
+
+这里把 skill、Superagent、longrun 及其它配套组件视为同一个自动化体系。解耦要求针对该体系与 Collector 之间的业务边界，不要求拆开体系内部已有依赖。
+
+| 所属范围 | 职责与本轮改动 | 对外边界 |
+| --- | --- | --- |
+| 体系内 js-superagent | 本轮 P0/P1：既有启动补丁、调度、Effects、通用通知检查；保留内置与自定义 Harness 合同。进程监护和预算改造留待 P2/P3 | 公开 SDK/CLI、受管命令、通道与报告合同 |
+| 体系内 js-superagent-skill | 安装、绑定、升级、恢复；按实际需要更新兼容矩阵、检查工具和说明 | Collector 继续使用标准组件加载和管理入口 |
+| 体系内 js-longrun | 验证与新 Superagent 的 peer/API、watcher、宿主路由兼容；仅在发现通用兼容问题时修改 | 通用调度与宿主路由，不设置 Collector 专属默认值 |
+| Collector 业务核心 | 维护自己的采集队列、有限批次、转写接入、入库、Flomo 和业务调度状态 | 核心 CLI/MCP/批处理不依赖上述自动化体系 |
+| Collector 的 adapters | 连接受管入队命令、业务路由、报告与通知；必要时做公开接口兼容 | 使用标准绑定及公开接口，不访问组件私有状态 |
+| yt-study-archive | 作为 Collector 的视频处理依赖参加相关业务回归 | 本次无新增视频业务能力或源码修改计划 |
+
+| 本轮允许修改的位置 | 修改条件 |
+| --- | --- |
+| Superagent `src/store.mjs`、`src/effects.mjs`、`src/index.mjs`、coordination/owner-controls 及配套测试文档 | 调度、事务、恢复、通知与生命周期的通用修改 |
+| Superagent Codex 配置/driver/adapter、类型与测试文档 | 仅整理既有 P0 启动超时补丁；新的进程监护和预算改造留待 P2/P3 |
+| Skill 的绑定/兼容检查和维护说明，longrun 的公开对接与测试 | A4 发现通用兼容缺口时在所属组件修复，并重新验证组合 |
+| Collector 的测试、验证/迁移/补丁说明和机器部署绑定 | 消费者验收与采用记录；公开接口兼容时不改业务源码 |
+| Collector 的 `adapters/` | 仅在公开接口确需兼容调整时单独提交，不把组件内部实现移入项目 |
+
+本轮不计划修改 Collector 的队列/采集/Flomo/视频业务规则，也不修改 archive 业务源码。若实施中发现这些业务自身的独立缺陷，保留复现并单独列项，不能以“组件升级适配”为名一起改动。
+
+实施中遵守以下边界：
+
+- `src/`、`test/` 和 Harness 类型修改，除非显式标注 Collector，均指 **js-superagent 仓库**。修复提交和通用验证记录进入所属组件仓库；本文件保存在 Collector 便于跟踪采用过程。
+- Collector 的 `cli/`、`mcp/` 和业务存储不新增 skill、Superagent 或 longrun 的 import。对接依赖集中在 `adapters/`；沿用 `.agents/skills/js-superagent-skill/scripts/components.mjs` 是标准接入方式，不另拆加载库或绕过绑定校验。
+- 通用组件源码和默认配置不加入 `knowledge-intake`、URL 收藏识别、Flomo、视频转写或 30 分钟批次的特殊分支。项目可以通过公开接口注入知识、profile、参数和结果，组件按通用合同处理。
+- Collector 不直接读写 Superagent 的 SQLite 表、owner、内部锁或私有方法；组件不操作 Collector 的业务表。请求文件、receipt、公开 SDK/CLI 和 hostReference 承担对接。
+- 每 30 分钟是 Collector 的业务设置；1800 秒是该部署传给 longrun 的检查间隔。两者均不成为通用组件的新默认值，Superagent 的工作兜底检查也不直接开启采集批次。
+- 公开接口兼容时，Collector 只升级绑定、验证并更新记录。若发现适配问题，单独提交最小 adapter 兼容修改；不得把调度/监护修复复制到项目里作为旁路。
+
+源码检查基于 `imjszhang/js-superagent` 的 `20b2b78b762df8d03371a0d0ff0094f927c1fe1f`，版本 `0.15.0-alpha.19`，另有本项目已部署的启动超时补丁。实施前重新核对远端基线，保留当前未提交改动，不能用重新检出覆盖补丁。
+
+对照原型固定版本 `deepseek-ai/dsh-superagent-prototype@8c32a9dc5d72c033816c6a8110b37f40cf94fba4`：可借鉴 [Passes 的事件唤醒与合并调度](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/8c32a9dc5d72c033816c6a8110b37f40cf94fba4/src/app/passes.ts)、[Effects 的到期筛选](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/8c32a9dc5d72c033816c6a8110b37f40cf94fba4/src/app/effects.ts)、[Store 的事务提交后回调与活跃索引](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/8c32a9dc5d72c033816c6a8110b37f40cf94fba4/src/app/store.ts)。原型主要依靠状态目录独占；当前实现的跨进程领取、机器租约和权限检查必须保留。原型没有可直接替换当前外部 CLI guardian 的实现。
+
+此前只读安装核对：skill `0.8.3`、Superagent `0.15.0-alpha.19` 加本地补丁、longrun `0.2.0-alpha.4`、飞书 SDK `1.76.0`、绑定 Node `24.22.1`，组件绑定无漂移。实施与部署时重新核对准确版本、来源和兼容性；该记录不等于当前服务健康或真实消息验收。
+
+本地启动超时补丁见 [patches/README.md](patches/README.md)。它将 Codex 的 `thread/start`、`thread/resume` 局部上限设为默认 120 秒；普通 RPC 仍是 30 秒。正式升级必须包含该能力，不能安装同名 registry 包后丢失补丁。
+
+**2. 已确认的问题与保护边界**
+
+| 位置 | 已确认行为 | 修复目标 |
+| --- | --- | --- |
+| `src/index.mjs` 的 `start/#runQueued` | 默认 100ms 全量检查；无工作时也可能写执行占位 | 提交后主动唤醒；无工作不占位 |
+| `src/effects.mjs` 的 `runNext/recover` | 先开写事务、读取队列，再寻找可运行项 | 先只读筛选，再在事务内复核领取/恢复 |
+| `src/store.mjs` | active/open 和 metadata 前缀读取全表后 JS 过滤 | SQL 筛选及匹配索引，保持返回语义 |
+| `src/index.mjs` 的通知路径 | 后台反复扫描工单、同步 attention | 按变化更新，并保留补齐和失败退避 |
+| `posix-process-tree.mjs` 的 `stop` | TERM 后无条件等待完整 grace | 确认进程全部退出即结束，grace 仅为最长等待 |
+| guardian 与 verification | 每 100ms 同步执行整机 ps | 异步、同一监护器最多一次在途扫描 |
+| `machine-guard.mjs` | 等待机器槽位后继续传旧的相对 timeout | 贯穿已有绝对截止点，过期不启动模型 |
+| Codex driver | 总 timer 在隔离预检之后建立 | 预检与后续调用共同消耗总预算 |
+
+额外代码风险：根 PID 的 birth 改变后，当前进程树遍历可能再次认领复用的 PID；扫描失败后仍可能对旧集合发送信号。此前读取当前源码的内存夹具已确认这两种行为，没有现场误杀证据，P2 应先把复现转成可提交的确定性测试。Codex guardian 异常退出时的 fallback 没有显式进入完成等待链，也需要补充精确回归。
+
+P0～P3 保持现有 Coordinator → Assessor → Worker 流程。通用显式路由优化另列工作 R；它不等同于 Collector 的纯链接入队快捷路径。常驻进程池、自动切换 Harness 和 Codex 原生 FSEvents 专项不并入这些修复。调度优化本身不保证模型冷启动变快，也不减少模型判断轮次。
+
+**3. 实施顺序与提交安排**
+
+| 阶段 | 归属与交付物 | 本阶段完成标准 |
+| --- | --- | --- |
+| P0 基线与启动补丁 | Superagent：独立整理 startupTimeout 补丁，建立性能和行为基线 | 启动/恢复上限、普通 RPC、取消与原总时限合同回归；保存差异、版本和测量条件 |
+| P1 调度 | Superagent：SQL/索引、afterCommit、空闲路径、合并唤醒、通知优化 | 空队列无领取/执行占位，允许必要心跳；唤醒不丢、领取不重、恢复/权限/暂停正确 |
+| 后续 P2 监护 | Superagent：进程身份、提前结束清理、异步扫描、异常退出等待 | 取消固定 grace 尾等待，扫描不阻塞事件循环；完成时受管进程已核验退出，unknown 保留归属 |
+| 后续 P3 预算 | Superagent：公共预算工具、宿主传播、内置适配器执行上限 | 过期不启模型、等待扣减、多轮不续期；旧 Harness 和不同任务计时语义兼容 |
+| P4 体系兼容验证 | Skill 体系：干净候选包、通用消费者、longrun/skill 组合 | 不依赖 Collector 仓库或生产账号，标准绑定/管理和公开合同测试通过 |
+| P5 组件发布 | 所属组件仓库：准确版本、来源和安装证据 | 完成该发布批次自己的回归、OIDC/对应发布流程、integrity/provenance 和干净安装核验 |
+| C0 消费者候选验收 | Collector：隔离绑定候选包，业务合同回归 | 确实使用候选组件；入队、有限批次、报告和视频等待合同保留 |
+| C1 消费者升级 | Collector 部署：安装已发布准确版本、重绑和恢复 | 状态、原入口、原运行意图及 30 分钟配置保留，服务检查通过 |
+| C2 消费者真实验收 | Collector：真实链接、自然批次、业务结果及送达记录 | 分别核对队列任务、批次、入库、Flomo 与飞书，不自动重放历史失败 |
+| R 后续通用路由 | Superagent：明确请求减少重复模型评估 | 独立设计/PR/验收，原消息、当前权限、材料和归属复核完整；首批不启用 |
+
+发布批次 A：P0＋P1 → P4 → P5；Collector 的 C0 可在候选包产生后与 P4 并行，C1 必须等待 P5 和 C0 都完成，然后做 C2。组件发布成功与 Collector 升级成功分别记录，Collector 的真实 Flomo/视频结果不是通用组件的发布前提。
+
+发布批次 B：P2＋P3 分别形成 PR，通过各自门槛后再走 P4/P5 及 C0/C1/C2；需要时可分别发布。P2、P3 可在隔离工作区并行，原生 driver 的交叉改动由同一整合分支处理。R 独立排期，不阻塞 A/B，也不用于宣称 A/B 已减少模型调用。
+
+首批不以“无固定 grace 等待”或“排队耗尽不启动模型”作为新增修复完成条件：它们分别属于 P2、P3。所有批次仍须通过现有取消、归属和权限回归。若实施时 P0 已正式发布，引用包含它的准确提交/版本，不重复发布同一版本。
+
+**4. P1 调度与查询的具体实施**
+
+提交一修改 `store.mjs` 的查询与索引。将 `threads.active`、`tickets.open/active`、`decisions.byThread` 和 metadata 前缀筛选下推 SQL，优先使用现有 JSON 的表达式/部分索引。保留原有 rowid 排序、缺失/null 值语义、对象快照隔离与字面前缀匹配，特别测试大小写、Unicode、`%` 和 `_`。不将 active 偷换为“已经到期”，core 在回交评估结果时也使用 active。第一版不新增领域 JSON 字段；只读打开旧库不能创建索引或执行迁移。
+
+提交二修改 Effects 和执行占位。提供只读就绪查询，条件为未领取、未取消、到期且 handler/lane 可处理；无候选直接返回。有候选时在事务内重新查询、核验资格并 claim，UPDATE 命中一行才执行。只读预检不替代授权、锁或机器归属复核。完成仍检查 `seq/token/generation`，保留取消、重入队与 Later/backoff 规则。
+
+保留等待超过 60 秒的旧任务优先、人类 delivery 优先、seq 排序、humanReserve、后台占位与并发上限。不能先截取少量候选再做现有优先级排序。`#runQueued` 只有在本 lane 无工作、无到期自动恢复任务时才不写 execution reservation。
+
+恢复分两类：死 owner 的 claim 恢复在启动及周期维护中仍获得机会，修改前事务复核；包含 native inspection 和 `engine.retryTicket` 的自动恢复继续位于原有执行占位内。不能让“无未领取任务”的快速返回挡住死 owner 恢复，也不能挡住尚未生成 effect 的到期评估。显式 `runNext()` 仍能独立执行，不依赖后台 start。
+
+提交三增加 `afterCommit` 与合并唤醒。外层提交后才能运行回调；内层 SAVEPOINT 提交仅向父层合并，内层回滚丢弃自身回调，外层回滚丢弃全部。回调执行前事务深度恢复为零。回调异常单独记录，不能令已提交业务看起来回滚或失败。回调只通知调度，不在事务里运行 handler。
+
+| 唤醒来源 | 接入方式 |
+| --- | --- |
+| 领域新输入 | 新增私有 `#receiveDomain` 包装现有 11 处 `engine.receive`；仅确实 stored 后提交通知 |
+| Effects 变化 | enqueue、实际取消、执行完成/释放、重排及死 owner 恢复后通知 |
+| CoordinationInbox | 新 pending、retry、再次 pending 后通知；材料绑定的原 `onEnqueue` 保持在事务内 |
+| 管理操作 | OwnerControls 入队、resume、设置变化、machine ready、锁释放后通知 |
+| 并发容量 | child lane 完成或容量释放时通知根调度器 |
+| 通知业务 | question/answer/结果发生变化时标记对应 attention 待同步；outbox 沿 Effects 通知 |
+| 未来到期及其它进程写库 | 周期兜底检查，不依赖本进程回调 |
+
+不对每次 `threads/tickets.save` 或所有 metadata 写入自动唤醒。空 assessment/flush 完成也不无条件唤醒，防止形成持续微任务循环。只有发生真实状态进展才补下一轮。调度 pass 仅做短检查和分派，不等待模型、Worker 或整批通知结束；继续使用各分支的防重入状态。
+
+默认工作兜底改为 2 秒，显式 `start({ intervalMs })` 继续有效，README 和架构文档同步说明新默认值。2 秒是健康事件循环下的一轮发现延迟，不是强实时保证；跨进程入队、到期重试和原来配置为 1 秒的来源轮询可能增加约一轮调度误差，负载/休眠时可能更长。独立 1 秒机器心跳和原生执行硬截止 timer 不调整。切换默认值前验证来源最小间隔、健康过期阈值和 preview/managed job 到期边界；需要更精确截止的路径保留独立到期触发，不能靠放宽过期判断通过测试。该计时不修改任何消费者的业务排期。
+
+生命周期使用一次 start 对应的 generation/token。stop/close 使旧回调失效并清理 timer；旧回调在 stop 完成或重新 start 后也不能运行。暂停时继续处理允许的入站持久化和管理操作，业务执行、通知继续遵守原暂停规则。管理请求不能被 paused/linking 的业务 gate 挡住。
+
+提交四收敛后台通知与 control 查询。后台 attention 按变化版本同步，仅成功提交才清除此版本标记；同步期间发生的新变化保留。失败保留标记并退避，不能紧密重试或绕过 outbox due。启动、启用渠道和周期 reconciliation 补齐遗漏；公开 `flushNotifications()` 保留显式全量补齐语义。OwnerControls 当前无 queued 时本来不写 claim，主要优化其只读待处理查询。
+
+**5. 后续 P2 进程监护设计**
+
+本节保留已核对的后续设计，不进入本轮 A0～A5 的实现清单。
+
+先补身份和扫描结果语义，再做提前结束与异步化。`scan` 需要完整解析成功才能更新快照；ps 失败、超时、截断或无法验证均为 unknown。绑定根 PID 的 birth，根退出或身份改变后不能重新认领同号码的新进程；已观察后代仍按 PID＋birth 跟踪。原进程组确认消失后封存，发信号只使用可验证的当前受管目标。unknown 保留运行归属并重试，不能报告清理完成。
+
+停止顺序为新扫描 → 仍存活时 TERM → grace 内确认清空即结束 → grace 到期仍活才 KILL → 持续核验。重复 stop 共用一个 promise，grace 使用单调时间计算。guardian 返回 result 前必须同时确认进程树清空与 child close；不能先等 close 才清理，因为孙进程可能一直持有输出管道。
+
+之后将同步 ps 改成异步 execFile，保留超时和输出上限，每个监护器最多一个扫描在途。普通扫描请求合并，清理开始时停止普通轮询、等待在途扫描，再取得清理边界之后的新快照。保持现有约 100ms 观察目标，避免直接降低频率漏掉短命父进程留下的后代。异步化减少事件循环阻塞，不等于已经消除全部 ps CPU 开销。
+
+| 调用者 | 必须处理的边界 |
+| --- | --- |
+| `drivers/posix-process-tree.mjs` | 身份、unknown、stop 幂等、异步扫描与新鲜性 |
+| `drivers/app-server-supervisor.mjs` | 监测、清理、child close、result 的统一顺序 |
+| `drivers/codex-supervisor.mjs`、`verification.mjs` | 仍在使用，必须一并适配异步 scan；父进程后备观察不可遗漏 |
+| `drivers/supervised-process.mjs` | DSH/Cursor 已有 fallback 等待，保留并补齐身份传递回归 |
+| `drivers/codex-app-server.mjs` | 将 guardian 异常退出的 fallback promise 纳入 closed 等待链 |
+| `drivers/dsh-native-preview.mjs` | 补 guardian 崩溃夹具，依据复现修复后备清理；正常租约持有继续有效 |
+
+异常退出用例必须在 driver promise 结束当下断言清理完成，不能先等 rejection 再轮询退出以掩盖提前返回。使用不继承输出管道、忽略 TERM 的后代验证。fallback 能追踪哪些已观察 detached 后代，必须由登记/快照交接合同说明，不能仅增加 await 就声称全部覆盖。
+
+DSH 的 handoff/preview 是明确移交的存活租约。保留 `if (!held)` 的关闭边界，按 TTL、显式关闭、收集完成或 dispose 清理；不能把有意保留的进程当作残留，也不能让等待审核的 preview 永久占住 Worker 槽位。ps＋kill 属于协作式清理，不承诺找回从未观察到且主动脱离的 daemon。
+
+**6. 后续 P3 执行预算设计**
+
+本节保留已核对的后续设计，不进入本轮 A0～A5 的实现清单。
+
+新增内部预算 helper 与可选运行输入 `deadlineAt?: string`，校验 UTC ISO 截止时间；使用现有 `timeoutMs` 作为兼容上限。有效截止点取已有截止点和本轮配置上限的较早者。每经过异步等待，重新计算剩余时间；零剩余时不启动下一轮，不用 100ms/1000ms 的参数下限变相延期。这是运行输入扩展，不新增用户配置或 CLI 参数，也不需要为截止点增加数据库字段。
+
+| 调用链 | 预算起点与传播规则 |
+| --- | --- |
+| operator/协调事件 | 沿用首次 `CoordinationInbox.begin()` 的 deadline；认领后的 slot 等待计入，认领前 pending 不重新定义 |
+| candidate assessment | 传播现有 Eval deadline，保留 `candidateDelivered()` 的计时语义 |
+| 普通 Worker | 保持取得执行资格后的执行预算，不把所有业务排队/机器排队时间突然算入 timeout |
+| 恢复 Worker | 传播已有 `recovery.deadlineAt`，等待与重试不续期 |
+| child/嵌套作业 | `runtime/jobs.mjs` 传递已有 `record.deadlineAt`，多轮共享原总预算 |
+| continuation inspection | 共享 assessor 接受可选 deadline；无现有截止点时仍从自身调用开始计时；机器槽准入另作独立审查 |
+| DSH held session resume | `ownerControl.resume(next)` 也消费 active-turn 上限；不得覆盖或放宽后台 lease/preview 到期记录 |
+
+`RuntimeMachineGuard.takeSlot/model` 在进入等待、每次抢槽、刚取得槽位、`ready()` 前后检查预算。过期清除等待项并归还已经取得的空槽，不调用模型。`ready()` 的 GitHub 身份验证可能被多个调用共享，单个请求过期不能取消其它调用的 probe；第一版在其前后检查，不以简单 Promise.race 释放仍有工作的 owner。
+
+公共 assessor、bounded assessment/work event 中的上下文读取、纠错、既有 transient retry/backoff 共享同一截止点。迟到结果拒绝提交。预算耗尽使用明确错误类别，避免被当作可重试 transport TIMEOUT；不增加自动重试或 Harness fallback。自动重试沿用原截止点，已有显式手动 retry 才开启新的协调周期。
+
+Codex 总计时从 run 进入开始，覆盖隔离预检；把预算取消信号传入预检，保留探测自身上限。每个 RPC 采用局部上限与总剩余的较小值，startupTimeout 补丁继续有效。DSH/Cursor 已从版本探测前计时，新增绝对上限还要覆盖直接 SDK 调用和 DSH resume 路径。三种原生协议的 ready 含义不同，不强行统一启动 RPC 超时。
+
+旧自定义 Harness 保留原配置校验、timeoutMs 和 signal，新 deadline 字段可选。对不响应取消的自定义实现，宿主拒绝迟到结果并保留任务归属，不能承诺强制停止任意 I/O。执行超时与清理完成是两个时间点；清理、pending tools 和 guardian 核验可以晚于执行截止，但不能提前释放仍被使用的槽位或 owner。
+
+P3 按“预算 helper/可选类型和错误类别 → host/child/recovery 传播与槽位检查 → assessor 多轮预算 → 三种 native driver 及 DSH resume”的顺序提交。类型、原生适配和公共合同测试一起更新，不让消费者自行计算或修补组件内部预算。
+
+**7. R 通用显式路由的后续工作**
+
+R 的目标是让已经明确表达的、被当前策略允许的请求，在一次语义判断后进入宿主决策，避免重复评估。对照原型显式 route 与推断式请求评估的区分，先提交通用动作合同和权限边界设计，再实现、测试和发布。接口名称与 schema 在 R 的设计提交中确定，不在 P1 中临时增加旁路。
+
+协调者提出结构化路由动作，宿主必须重新核验已保存的原 Trigger、操作者/来源、当前 policy、材料授权、目标归属及状态版本，并复用领域决策和审计流程。不得直接采纳模型输出去写工单表。材料绑定、授权失效和过期结果处理从现有流程提取复用，不能通过删除 Assessor 一并删掉这些检查。
+
+推断式请求继续完整评估；澄清、跟进、管理/停止和状态询问不得误建新单。相同输入的重放不能重复建单，等待处理期间撤权或归属变化必须拒绝旧动作。用合成请求分别验证 explicit/inferred、权限变化、材料失效、重放和模型调用次数；对符合条件的显式请求证明省去重复评估，不能声称所有请求都只需一个模型调用。
+
+Collector 的 URL 识别、是否收藏、实际 enqueue_many 和入队回执仍属于项目规则与适配器。即使未来采用 R，工单已建立也不能被说成链接已入队；组件不因此新增 Collector 专用处理器。
+
+**8. 组件验收矩阵与性能证据**
+
+组件测试使用合成事件、fake clock、隔离 SQLite、fake Harness 和本地 Node 子进程，不依赖 Collector 仓库、采集数据或 Flomo/飞书生产账号。通用渠道用模拟传输验证；真实原生模型/通道的专项验收单独记录，不混入离线结论。独立包测试和发布不能 import Collector 的 adapters。
+
+| 验收组 | 必须证明 |
+| --- | --- |
+| 事务与 SQL | 嵌套提交/回滚正确；回调错误不伪造失败；查询等价；只读旧库无迁移 |
+| 空闲路径 | 空队列、未到期或其它 lane 工作不创建 execution reservation/claim；允许必要心跳和维护 |
+| 竞争与恢复 | 跨进程单次领取、旧 token/generation 不覆盖新工作、unknown owner 不释放、只有死 claim 仍可恢复 |
+| 调度 | burst 合并不丢输入、不产生微任务死循环；child 完成唤醒；跨进程和 future due 被发现 |
+| 生命周期 | pause/control、stop→restart、close 后旧 wake、来源连接旧回调均符合原规则 |
+| 优先级 | humanReserve、人类反馈、老任务、公平性和动态容量不退化 |
+| 通知 | dirty 版本不丢、失败退避、显式全量补齐、撤权、发送结果未知不重发 |
+| P2 进程 | 自然退出、抗 TERM、孤儿/后代、PID 复用、unknown、慢扫描单飞、guardian 崩溃及 host 退出 |
+| P3 预算 | 等待耗尽调用模型零次；部分等待扣减；read/repair/retry 不续期；preflight 耗尽不开工作 turn |
+| 分阶段原生适配 | P0 启动补丁；P2 清理和 handoff/preview 生命周期；P3 DSH resume 与预算；保留 Cursor 输入提交后的未知结果边界 |
+| R 路由 | 明确请求减少重复评估；推断、澄清和管理语义保留；权限/归属/材料复核与幂等 |
+
+现有回归入口包括 `storage/effects`、`scheduler-runtime/status-priority/owner-controls/online-settings/source-runtime/runtime-loops/feishu-lifecycle/operator-channel`，以及 `codex-app-server/dsh-driver/cursor-agent/verification/process-runtime`、`machine-coordination/multi-project-slots/assessment-repair/w2-coordination-runtime/jobs-runtime/w4-recovery-runtime/w28-native-handoff-runtime/w34-native-preview-runtime`。实现时新增 focused tests 放入相应文件；进程树与预算 helper 可新增独立测试文件。完整门槛为 `npm run check`，包含 core 来源、build、类型、Node/core/SQLite 测试和 package smoke；真实 native 脚本不包含在这项离线结论中。
+
+本轮新增用例限定为 P0/P1；P2/P3/R 的新增断言随对应后续实现交付，现有全部回归继续运行。首批必须覆盖：嵌套事务回滚与回调异常、SQL 查询等价、空/未到期队列无领取、死 owner 恢复、跨进程 claim 与 generation、连续输入和容量释放、空完成不自唤醒、pause/stop/restart、通知脏版本与失败退避、候选包独立安装，以及原启动超时补丁回归。
+
+性能对照使用相同 Node、硬件、队列规模、并发和 fake driver，覆盖空库、较多历史记录、连续两次合成入站及受控短进程。记录 atomic 调用数、实际写事务、execution reservation、claim、CPU、事件循环延迟及清理中位数/p95；不能把 atomic 调用数称作独立提交数。P1 的性能门槛是空闲无领取/占位，P2 是无固定完整 grace 等待，P3 是预算耗尽后无新增模型调用；每阶段均保留其正确性门槛。CPU 和真实模型耗时报告测量分布，不以一次快运行作提升保证。
+
+P4 从候选提交构建干净 tarball，在不包含 Collector 源码的临时消费者中安装。检查公开导出、旧 Harness、Node 支持范围、longrun peer/实际解析路径，以及 skill 的标准发现、绑定、管理和升级行为。用合成宿主路由验证 tick/watch、宿主事实、hostReference 和结果回收；用组件自己的状态夹具核验升级/降级可读写范围，并在发布说明中写清回退限制。兼容失败优先修复体系内部公开合同或兼容工具；需要配套升级 skill/longrun 时明确组合版本、分别验证和发布，不让消费者绕过拒绝检查。
+
+前轮已运行的现有代码基线：Superagent storage/effects 13 项通过；预算/合同相关 6 个文件共 57 项通过；Collector 入队、批次路由、batch-worker 共 27 项通过。`check:core` 验证 18 个记录摘要、3 个已有文档化扩展及 15 个核心文件依赖范围。这些是修改前基线，本次文档修订没有重跑测试，也不能据此证明拟议修复有效。
+
+**9. C0 Collector 候选接入验收**
+
+C0 是 Collector 采用新版本的前提，不是组件包可独立发布的前提。先在未安装 skill/运行组件的隔离核心环境验证 CLI/MCP 入队和有限 runBatch，证明核心没有新增依赖；再在另一隔离部署中通过现有 skill 入口绑定准确候选包，验证整条适配合同。两类验证不能只靠静态 import 搜索替代。
+
+`adapters/native-contract.test.mjs` 默认使用已安装绑定，直接运行可能仍然验证旧包。候选验收需断言包根、版本、摘要及实际导入路径，保留绑定校验。项目 adapter 继续通过公开组件能力注册受管 profile、读取回执、调起业务 route 和提交报告，不开启第二个飞书监听器。
+
+| Collector 验收对象 | 必须保留的行为 |
+| --- | --- |
+| 业务状态归属 | jobs.db 管任务和批次，collection-schedule.db 管业务到期和报告关联；知识记录及 Flomo 回执留在业务侧；组件管理工单/会话/通知 |
+| 入队 | 连续两个不同链接各自持久入队；同来源请求重放返回原任务；有效 receipt 才能回复已入队 |
+| 30 分钟批次 | 保留 intervalMinutes=30 和该部署的 intervalSeconds=1800、nextDueAt、冻结名单与单批租约；本轮开始后新入队的任务留给后续批次 |
+| 视频 | 使用原 archive 接入；字幕/语音转写可跨批次等待，不阻塞网页，不提前报告入库，也不把正常等待记作失败 |
+| Flomo | 原默认设置及显式 opt-out 保留；入库后才按规则推送；已有结果和 uncertain 不自动重发 |
+| 报告与通知 | 工单完成、业务成果保存和平台送达各自核实；报告失败不重新采集，提交/发送结果未知沿原身份核对 |
+| 生命周期 | status 不执行业务；pause/resume/重启保留原状态；空批次静默；原 wrapper 和知识加载链路保留 |
+
+使用候选体系组合检查 watcher、宿主事实、报告 hostReference 和稳定工作区中的 request/receipt，运行 Collector 完整回归。网页和字幕/语音链路用本地夹具，Flomo/飞书使用模拟传输。archive 无源码变化时不扩展本次视频平台功能，也不将其下载器依赖加入组件包。
+
+预计 Collector 变更限于测试、部署绑定和文档。如果公开接口兼容，不修改 adapters 业务逻辑；确需兼容修改时独立提交并说明接口变化，不改 collector 队列、采集和通知业务语义。组件 PR 使用独立虚构材料，项目账号、链接和验收记录仅留在本项目受控记录中。
+
+**10. P5 发布与 C1 项目升级**
+
+发布按 Superagent 的 `AGENTS.md` 和 [releasing.md](https://github.com/imjszhang/js-superagent/blob/20b2b78b762df8d03371a0d0ff0094f927c1fe1f/docs/releasing.md) 执行：更新版本/lock/changelog，完成检查，合并后通过 GitHub `publish.yml` 的 OIDC 流程发布准确版本。核验 workflow 提交、tarball integrity、provenance、干净消费者安装，再记录对应 tag/Release。版本号在发布前核对 registry 后确定；不本地 npm publish，不对不确定结果盲目重发。
+
+组件发布记录只声明其已验证的通用能力、兼容范围和源码来源；Collector 的实际采用状态另行记录。C1 必须使用 P5 已发布的准确版本，并先通过 C0；若需要更新 skill/longrun，使用 P4 已验证的组合，不能只安装一个不兼容的新包。将实际发布产物及配套组合与 C0 的提交、版本和摘要对照；不一致时先解释差异并重做受影响的候选验收，不能沿用另一候选的通过结论。
+
+Collector 部署升级按以下顺序执行：
+
+1. 盘点共享包的全部使用者、原运行意图、活动作业和组件绑定，确定此次需要停止/重装的服务。保存实际启动 wrapper、Node、环境和参数。
+2. 通过正式管理入口停止相关服务，确认包装进程、执行器、受管作业和租约退出；阻止安装窗口内新旧写者混用。
+3. 使用支持的一致备份机制保存状态、配置、身份、知识、队列、调度及成果；保存原带补丁安装包和摘要。不能仅复制运行中的 SQLite 主文件。
+4. 在原组件及绑定仍有效时正式移除受影响的旧服务注册，避免旧入口在安装窗口自动拉起。随后安装准确发布版本、核验 startupTimeout 能力及组合兼容性、更新组件绑定，再沿原 wrapper 和参数重装，按原运行意图恢复；不重建项目身份。
+5. 核对 collector `intervalMinutes=30`、longrun `intervalSeconds=1800`、enabled/notify 与原一致；核对 nextDueAt、冻结批次、旧工单及会话绑定未被重置。默认无需重跑配置生成器。
+6. 分别验证服务健康、飞书 live/history、待处理来源游标及业务状态。升级不自动 retry 历史失败或补发结果不明的外部消息。
+7. 更新本项目 `VALIDATION.md`、`MIGRATION.md` 和补丁说明，记录发布包与部署包是否一致、测试层级及真实观察时间。
+
+Collector 的回滚预案在 C1 部署前验证，可与 C0 并行；它不阻塞组件 P5 独立发布，组件自身的状态兼容检查归 P4。索引和可选输入扩展尽量不改变持久业务格式，但 schema 相同也不代表旧包一定能安全写入。发生回退时，先停止候选版本并保存升级后的输入、结果和回执，再依据已验证的兼容范围核对旧包能否继续处理当前状态。兼容时回到原准确带补丁包并按同样的停止、卸载注册、安装、重绑和重装顺序恢复；不兼容时保留新状态，执行受支持恢复或前向修复。不得直接恢复旧备份覆盖升级后新收到的链接，也不得删 owner、改游标或改成功状态制造恢复。失败时明确报告仍停止的服务和原因。
+
+**11. C2 真实验收与分层完成条件**
+
+沿已授权的真实入口跟踪两条连续发送的不同新链接，验收样本覆盖一条网页和一条有字幕或可语音转写的视频；已有成功链接不作为自动重放样本。分别记录来源持久化、协调/评估、Worker 启动、实际入队 receipt、清理和入队消息送达的时间。将模型等待与宿主处理耗时分开；缺失原生阶段证据时标为未观察，不能把进程登记当作模型会话就绪。
+
+等待原定 30 分钟批次自然触发，核对冻结名单与新入队任务的归属；逐项验证正文或转写入库、Flomo 的保存回执以及飞书真实批次消息。视频正常 waiting 可跨批次，不算失败，也不能提前报告转写成功。空批次保持静默。真实验收按既有授权范围执行，诊断工具不另发替代通知，不手动 tick 后声称定时器成功。
+
+如果首个自然批次的视频仍在下载/转写，记录该批 waiting 及对应通知，后续自然批次继续核对同一视频任务，直至出现最终业务结果。只有实际入库和按任务设置产生的推送回执成立，才把相应项标为成功；外部依赖失败或超出观察窗口时记录失败/待观察，不改为成功，也不自动重复提交。若已授权样本未覆盖视频，本轮真实视频项保留待验，使用已有隔离回归证明的范围须单独说明。
+
+按来源消息/请求身份关联工单 ID、queue job ID、batch ID、知识记录 ID、Flomo 状态与飞书送达证据。多条链接按各自来源核对；记录只证明观察到的状态，不把“组件接收”替代“Collector 入队”或“通知已发送”。
+
+| 完成状态 | 所需证据 |
+| --- | --- |
+| 某项组件修复完成 | 所属源码/文档已提交，该阶段新增与现有回归通过，性能证据与范围一致 |
+| 组件版本已发布 | P4 通用组合验证通过，P5 准确版本、来源、integrity/provenance 与干净安装通过；不要求 Collector 已上线 |
+| Collector 已升级 | C0 候选接入通过，C1 原服务意图恢复、准确绑定和业务数据/排期保留 |
+| Collector 真实业务已验证 | C2 原入口、自然批次、入库、Flomo 和飞书证据逐项成立；未完成的环节明确记录 |
+| 后续 R 已交付 | 独立路由合同和回归通过，实际模型调用次数满足 R 的范围；不能用 P1 性能结果代替 |
+
+第一批交付报告只声明 P0＋P1 及该批次实际完成的 P4/P5/C0/C1/C2；第二批再声明 P2/P3。组件可以已经发布而 Collector 尚未采用，Collector 可以已升级而真实业务仍待下一自然批次。各状态独立，不以某一层成功推断其它层成功。
