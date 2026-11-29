@@ -28,15 +28,17 @@ flowchart LR
 
 ## 安装与绑定
 
-当前核验并部署组合：skill `v0.9.0`，js-superagent `0.16.0-alpha.0`，js-longrun `0.2.0-alpha.6`，飞书 SDK `1.76.0`。本机于 2026-11-29 **22:14:19**（北京时间）完成标准升级，通过公开修订接口启用 `routingMode: explicit`，状态 schema 16；Superagent 与 longrun 均 healthy。来源记录在 `.agents/skill-sources.json`，发布、状态比对和验收分别见 [VALIDATION.md](VALIDATION.md)。采集仍为每 30 分钟，原生 tick 1800 秒、独立状态核对 30 秒。升级前的队列、批次、回执、知识与业务配置保持不变；本轮实网验收部分通过：两条请求均一次路由建单，网页自然批次、入库、Flomo 与批次通知成功；视频尚未入队，原 60 秒受管作业窗口已在首次工具调用前耗尽；网页入队结果通知也存在通用协调 stale，仍需分别修复。详见最新验证记录。绑定保存于用户运行目录，不提交到 Git。
+当前核验并部署组合：skill `v0.10.0`，js-superagent `0.17.0-alpha.0`，js-longrun `0.2.0-alpha.7`，飞书 SDK `1.76.0`。本机于 2026-11-30 **01:46:21**（北京时间）完成停服备份、准确发布包替换及公开预算配置迁移，状态 schema 17，保留原 `routingMode: explicit`；Superagent 与 longrun 均 healthy。来源记录在 `.agents/skill-sources.json`，发布、状态比对和验收分别见 [VALIDATION.md](VALIDATION.md)。采集仍为每 30 分钟，原生 tick 1800 秒、独立状态核对 30 秒；停服点的队列、批次、回执、知识、身份和业务配置均保留。绑定保存于用户运行目录，不提交到 Git。
 
-明确请求路由、stale 依赖校验、进程清理和模型执行预算由 SDK 实现；longrun 仅调整公共 peer 兼容，Collector 核心没有改动。Collector 通过公开配置采用，自己的队列、批次与 Flomo 不依赖组件内部实现。正式绑定下 `npm test` **164/164**、`npm run test:routing` **1/1** 通过且无跳过。后者在临时项目调用实际固定入队命令，核对队列 ID、Flomo 默认/显式关闭、消息重放和报告权限；旧 SDK 会明确失败，不静默跳过。它不运行采集、真实模型或外发消息。
+上一轮的网页自然批次、入库、Flomo 和批次通知成功，以及视频未入队、通用结果通知 stale 的历史事实保留。本轮移除了阻断视频首次工具调用的旧 60 秒窗口，不自动恢复该历史请求，也未将通用结果通知 stale 纳入这次预算修复。新网页／视频的真实验收尚未执行：用户已授权由 lark-cli 发链接，但 CLI 预检返回缺少 `im:message.send_as_user`，需要用户完成飞书 OAuth 后才能以用户身份发送；不能以 bot 自发消息替代真实入口。
 
-正式采用时，在服务停止且已有一致备份后，通过公开 `configureCoordinator({ routingMode: 'explicit' }, { expectedRevision })` 切换；读取当前 `coordinatorStatus().settings.revision`，不重写原 assessor、策略或业务配置。此操作要求支持 version-1 路由的 assessor，并由 SDK 升级到 schema 16；普通安装保持 legacy，切回 legacy 也不降低 schema。新路由回执只证明已建工单，Worker 读到 `knowledge.receipt.json` 的成功结果及任务 ID 后才证明已入队。采集仍等待自然 30 分钟批次，报告状态独立每 30 秒核对。旧失败工单不因升级自动重试。
+明确请求路由、stale 依赖校验、进程清理和执行阶段预算由 SDK 实现；longrun 仅调整公共 peer 兼容，Collector 核心没有改动。Collector 通过公开配置采用，自己的队列、批次与 Flomo 不依赖组件内部实现。新正式绑定下完整回归 **172/172**、`test:routing` **1/1** 通过且无跳过。后者在临时项目调用实际固定入队命令，核对队列 ID、Flomo 默认/显式关闭、消息重放和报告权限；旧 SDK 会明确失败，不静默跳过。它不运行采集、真实模型或外发消息。
+
+首次采用明确路由时，在服务停止且已有一致备份后，通过公开 `configureCoordinator({ routingMode: 'explicit' }, { expectedRevision })` 切换；读取当前 `coordinatorStatus().settings.revision`，不重写原 assessor、策略或业务配置。此操作要求支持 version-1 路由的 assessor；该合同从 schema 16 引入，当前组合使用 schema 17，切换路由不会降低 schema。普通安装不自动启用明确路由。新路由回执只证明已建工单，Worker 读到 `knowledge.receipt.json` 的成功结果及任务 ID 后才证明已入队。采集仍等待自然 30 分钟批次，报告状态独立每 30 秒核对。旧失败工单不因升级自动重试。
 
 ```sh
 npm ci
-npm install -g js-superagent@0.16.0-alpha.0 js-longrun@0.2.0-alpha.6 @larksuiteoapi/node-sdk@1.76.0
+npm install -g js-superagent@0.17.0-alpha.0 js-longrun@0.2.0-alpha.7 @larksuiteoapi/node-sdk@1.76.0
 node .agents/skills/js-superagent-skill/scripts/components.mjs --project "$PWD" bind --source global
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" init --workspace auto --driver codex-app-server --codex-path /absolute/compatible/codex
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" upgrade
@@ -45,24 +47,24 @@ node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PW
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" setup check --check-connections
 ```
 
-以上命令为首次部署示例，普通安装仍保持 legacy；明确路由按上文的公开修订接口单独启用。`init` 仅首次部署执行；已有部署保留身份。升级共享包前停止受影响服务、核验退出并一致备份，再用原绑定正式卸载服务注册；准确版本安装完成后以 `bind --source global --replace` 重绑，按原 wrapper、环境及参数重装，核验状态后恢复原运行意图。首次 `init` 不代表观察能力已经就绪，仍须通过公开 `upgrade` 完成所需 schema 15 及身份升级后再同步技能知识，不能手改 schema 或技能兼容表。
+以上命令为首次部署示例，普通安装的路由仍为 legacy；明确路由按上文的公开修订接口单独启用。首次部署的 CLI `init` 不用于重建已有项目。升级共享包前停止受影响服务、核验退出并一致备份，再用原绑定正式卸载服务注册；准确版本安装完成后以 `bind --source global --replace` 重绑，按原 wrapper、环境及参数重装，核验状态后恢复原运行意图。首次 `init` 不代表观察能力已经就绪，仍须通过公开 `upgrade` 完成所用版本要求的状态与身份升级（当前 schema 17）后再同步技能知识，不能手改 schema 或技能兼容表。
 
 Codex 必须支持 Superagent 要求的隔离能力。实测 Homebrew Codex 0.135.0 缺少 `plugin_discovery_prefetch` 标志，模型调用前即被拒绝；本机 ChatGPT 附带的 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex` 0.171.0-alpha.13.2 已通过隔离入队实测。其他机器以实际能力检查为准，不移除隔离要求。
 
 setup 使用公共 SDK 修订接口，配置固定的 `knowledge-intake` profile、Worker 的业务合同，以及项目运行目录 `knowledge/project.md`（已有文件保留）。后台使用技能的 `project-agent.mjs` 包装入口在启动前同步协调者知识。原生 worktree 来源于已提交版本；入队脚本由受信 profile 的绝对路径指向宿主安装，不依赖未提交代码出现在 worktree 中。
 
-## 阶段预算迁移（2026-11-30 候选，尚未部署）
+## 阶段预算迁移（2026-11-30 已部署）
 
-候选组合为 skill `0.10.0`、js-superagent `0.17.0-alpha.0`、js-longrun `0.2.0-alpha.7`。本段描述待实施的部署步骤，不表示 registry 发布、本机升级或真实采集验收已经完成；上文的已部署版本记录仍有效。
+skill `0.10.0`、js-superagent `0.17.0-alpha.0`、js-longrun `0.2.0-alpha.7` 均已正式发布、核验并在本机采用。本次通过公开修订接口将 jobs settings revision 5→6，删除旧字段，推进 schema 16→17；以下步骤保留为同类部署的维护流程。部署健康与真实采集验收分别记录。
 
-SDK 移除从作业管理器创建时开始倒计时的 `limits.maxDurationMs`。新执行只有阶段明确的限制：本轮有效执行预算、命令实际启动后的 profile 超时、允许跨轮任务的后台收尾期限和人工预览 lease。Collector 核心不接入这些时钟；接单命令仍只保存业务队列并返回回执，profile 超时保持 30 秒。
+SDK 移除从作业管理器创建时开始倒计时的 `limits.maxDurationMs`。新执行只有阶段明确的限制：本轮有效执行预算、命令从进入启动阶段计算的 profile 超时（包含启动与归属登记）、允许跨轮任务的后台收尾期限和人工预览 lease。Collector 核心不接入这些时钟；接单命令仍只保存业务队列并返回回执，profile 超时保持 30 秒。
 
 新配置使用 `backgroundTimeoutMs` 和 `maxPreviewTtlMs`，默认各 1800000 毫秒；它们不决定采集周期。迁移将旧 `maxDurationMs` 删除，新后台收尾期限使用默认 1800000 毫秒，原值单独保存为 `maxPreviewTtlMs`，避免无意放宽已有预览权限。旧作业、失败记录及已经保存的绝对 `deadlineAt` 不会被重写。运行时没有旧预算模式开关；新旧字段混合的配置需要先检查，迁移不会猜测覆盖。
 
 部署时：
 
 1. 先盘点共享 SDK 的使用者和在途任务，停止受影响服务并确认进程归属已经清理；保留业务配置、SDK 状态、绑定、服务注册和队列/回执的一致备份。
-2. 仅在候选已发布且完整性、准确组合测试通过后，更新 skill 与组件，使用标准绑定重绑，保留原 wrapper、环境、App、策略、操作者及运行意图。不重跑首次部署的 `init` 或完整 `configure-superagent.mjs`。
+2. 仅在候选已发布且完整性、准确组合测试通过后，更新 skill 与组件，使用标准绑定重绑，保留原 wrapper、环境、App、策略、操作者及运行意图。不重跑首次部署的 CLI `init` 或完整 `configure-superagent.mjs`；迁移为公开配置写入打开既有运行时，不重建项目身份。
 3. 在停止状态用以下只读预览检查预算差异，再把输出中的 revision 传给 apply。预览只调用 SDK 公开 observer；apply 只通过 `configureJobs` 变更预算配置并推进 schema 17，不重配 executor、profile、提示词或知识。
 
 ```sh

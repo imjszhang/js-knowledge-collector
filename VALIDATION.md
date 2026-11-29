@@ -419,3 +419,37 @@ SDK 干净候选来源 `e074f0fb6545a57b23976875137e13668940f153`，归档 SHA-2
 [SDK PR #35](https://github.com/imjszhang/js-superagent/pull/35) 的 [完整 CI 46286765540](https://github.com/imjszhang/js-superagent/actions/runs/46286765540) 通过 **1973/1973 Node、154/154 core、154/154 SQLite**、类型和干净包检查，最低 Node 22.13 合同组 **160/160**，均无失败或跳过。原生目录事件测试原样在 GitHub macOS 环境通过；本机相同测试及未修改基线均观察不到目录事件的限制仍作为历史证据保留，不宣称本机环境已经修复。新增合同明确覆盖模型执行超过 60 秒后首次启动命令仍可用、命令自身期限、后台收尾、预览租期、迟到回调和取消清理。
 
 PR 已合并为 `d93cde3bc749fcaecfc8a5031fe8717985fb42b7`，正式 OIDC [run 46288177760](https://github.com/imjszhang/js-superagent/actions/runs/46288177760) 已触发一次，尚待发布核验。本机仍为上一部署；本节不将 CI 或已触发发布记为部署/实网成功。用户已明确授权最后通过 lark-cli 发送新的网页和视频链接，后续将使用用户身份向 js-collector 私聊发送，按原自然批次追踪，不重放历史请求。
+
+### 正式发布和准确制品核验
+
+上述候选之后，三个版本均完成发布与核验；本节为后续事实，不改写先前候选阶段的状态。
+
+| 组件 | 版本与准确发布来源 | 发布证据 |
+| --- | --- | --- |
+| SDK | `0.17.0-alpha.0`，`d93cde3bc749fcaecfc8a5031fe8717985fb42b7` | [唯一 OIDC run 46288177760](https://github.com/imjszhang/js-superagent/actions/runs/46288177760)、[Release](https://github.com/imjszhang/js-superagent/releases/tag/v0.17.0-alpha.0) |
+| longrun | `0.2.0-alpha.7`，`f2c4b898cb0e6928d7e5c6402a135df82196749c` | [PR #9](https://github.com/imjszhang/js-longrun/pull/9)、[唯一 OIDC run 46290039559](https://github.com/imjszhang/js-longrun/actions/runs/46290039559)、[Release](https://github.com/imjszhang/js-longrun/releases/tag/v0.2.0-alpha.7) |
+| skill | `v0.10.0`，`ae183f1f32c40a1526740b019a7c8aa24d926845` | [PR #25](https://github.com/imjszhang/js-superagent-skill/pull/25)、[Release](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.10.0) |
+
+SDK 发布准备及同源主分支 CI 均通过；longrun 的 Ubuntu/macOS × Node 22.13/24 四组 CI 各 **213/213**，发布准备再次 **213/213**。两包的原始工作流制品、已测试候选与 npm registry 包逐字节一致，SHA-256 分别为 `54b88df1020a50ef7caab4aeda9221af2c679543821870f5639208959761658f`、`6fd355c27a9371abcc26f2626c52ef525055f897f711e9e8cd9cb6135c6200cf`。官方 API 下载的 artifact ZIP 来源、大小和摘要、包 integrity、npm 签名和 signed provenance 均核验通过；证明绑定准确仓库、源码、`publish.yml`、main ref 与同一次 workflow attempt。注册表可见前只等待和只读重查，没有重复发布。两个 `alpha` 已指向新版本，历史 `latest` 保留。
+
+全新 registry 消费者确认 SDK/CLI/observer 可用、longrun 解析同一准确 SDK peer，缺失状态被拒绝且没有初始化运行状态。两个 annotated tag 指向原发布源码，Release 的 tgz 与 manifest 下载后仍与工作流原件一致。manifest 的 `published:false` 描述准备阶段，不代替实际发布回执。
+
+skill 的主分支 [CI 46290722061](https://github.com/imjszhang/js-superagent-skill/actions/runs/46290722061) 与标签 [CI 46290775082](https://github.com/imjszhang/js-superagent-skill/actions/runs/46290775082) 均对最终 registry 组合通过 **60/60**，无跳过；旧开发基线的 56 通过／4 个显式可选跳过另记。安装归档仅含 24 个技能文件，Git blobs、权限、解压树、annotated tag 及 `SHA256SUMS` 全部一致，归档 SHA-256 `aad0eb012ff00e3217feae1edc9570201f3a3b0f9ce449ec4386f60b89ebc37e`。后续发布文档 [SDK PR #36](https://github.com/imjszhang/js-superagent/pull/36)、[longrun PR #10](https://github.com/imjszhang/js-longrun/pull/10)、[skill PR #26](https://github.com/imjszhang/js-superagent-skill/pull/26) 均经检查合并；发布标签和安装树没有随文档更新移动。
+
+### 本机停服迁移及独立复核
+
+**2026-11-30 01:43–01:46（北京时间）**，重新盘点共享组件仍只有本项目使用者。先通过正式管理入口停止 longrun 和 SDK，确认包装进程、执行归属及持久 owner 退出，完成一致备份并卸载旧服务注册。全局覆盖前再次检查注册清单、停态和已知路径进程，没有发现新增使用者或存活受影响进程。此检查不宣称能够发现所有未知动态加载者。
+
+安装准确 registry 版本后，SDK **339/339**、longrun **31/31** 文件的内容、权限和文件集合与原发布包严格一致，无额外文件或差异。skill 从准确发布 tag 安装，24 个文件与已核验安装树一致。通过标准绑定替换，实际 Node **24.22.1**、Lark SDK **1.76.0**、包根、单一 peer 及原 wrapper/参数/环境保持一致。
+
+服务停止时，通过公共预算迁移将 jobs settings **revision 5→6**：删除 `maxDurationMs=60000`，新增 `backgroundTimeoutMs=1800000`，将原预览上限独立保留为 `maxPreviewTtlMs=60000`。`maxJobs=10`、`maxActive=1`、`maxDepth=2` 及 limits 之外全部设置（包括 30 秒入队命令）一致。SDK 状态仅变更单调 clock、`jobs:settings`、最低 SDK 版本，并增加一行 `phased-job-lifecycle` schema **16→17** 迁移；旧迁移记录、其余表和键保留。schema 与配置变更并非一个跨表原子迁移承诺，实际停态差异经过单独审阅才启动。
+
+Collector 三个业务数据库、配置、`nextDueAt`、冻结资料、归档引用、项目身份和知识均与停机基线一致。按原运行意图和入口重装恢复，**01:46:21.285** 两服务 healthy，schema 17、explicit 路由和 **30 分钟 / native tick 1800 秒 / 报告核对 30 秒** 均符合预期。没有手工 tick、重试历史视频、重转写、重发 Flomo 或补发历史通知。
+
+新正式绑定下完整 Collector 回归 **172/172**、实际固定入队命令验收 **1/1** 全部通过，无失败、取消或跳过；均使用临时状态，没有调用真实模型或外发。独立只读复核进一步确认旧业务表（含 1687 篇文章）、19 个领域工单、30 个 triggers、30 个 dispositions、19 个 threads、19 个 decisions、75 个 receipts 及 28 项 SDK 工单／作业相关历史记录未被重置。被动观察 **35.163 秒**，核对时间由 **01:49:51.629→01:50:21.691** 自然推进，心跳推进、进程归属稳定，两组件持续健康。私有证据存于 `~/.js-superagent-maintenance/collector-phased-alpha0-20261130/`，包括 `independent-post-upgrade-review.json`；凭据、消息正文及授权 URL 不提交。
+
+### 新链接真实验收：等待飞书用户发送权限
+
+用户明确要求由 lark-cli 最后直接发链接测试。发送前的 `--dry-run` 以用户身份调用，返回 `missing_scope: im:message.send_as_user`；没有发送任何测试消息。已发起仅此权限的增量 OAuth，仍待用户完成。机器人身份发送给自身不等价于原操作者输入，因此没有用这种方式替代验收。
+
+已只读确认待测网页与视频均为新目标，并准备原消息→明确路由→工单→真实入队回执→自然批次→字幕／ASR→入库→Flomo API 回执→飞书平台读回的观察工具。授权完成后才执行发送并记录实际结果；截至本节，不能宣称新视频已经转写、入库、推送 Flomo 或收到飞书批次通知。前轮通用结果通知 stale 的边界仍保留，不因预算修复或部署健康改记为已解决。

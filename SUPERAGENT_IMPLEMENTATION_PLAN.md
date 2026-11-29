@@ -1,6 +1,6 @@
 # 阶段预算替换：本轮实施状态（2026-11-30）
 
-**本轮代码已实现并合并；发布流程进行中，生产尚未变更，新链接真实验收尚未开始。** SDK [PR #35](https://github.com/imjszhang/js-superagent/pull/35) 已合并至 `d93cde3`，[CI 46286765540](https://github.com/imjszhang/js-superagent/actions/runs/46286765540) 已通过；版本 `0.17.0-alpha.0` 的 [publish 46288177760](https://github.com/imjszhang/js-superagent/actions/runs/46288177760) 正在执行。此处记录的是本轮交接时点，不把合并、发布、安装、生产升级或真实渠道验收视为同一个完成状态。
+**本轮代码、测试和组件发布已完成；本机于 2026-11-30 01:46:21（北京时间）升级并恢复健康，新链接真实验收尚未执行。** SDK [PR #35](https://github.com/imjszhang/js-superagent/pull/35)、longrun [PR #9](https://github.com/imjszhang/js-longrun/pull/9)、skill [PR #25](https://github.com/imjszhang/js-superagent-skill/pull/25) 均已合并；正式组合为 SDK `0.17.0-alpha.0`、longrun `0.2.0-alpha.7`、skill `0.10.0`。发布来源、签名／归档、状态迁移和安装后验证见 [VALIDATION.md](VALIDATION.md)。用户已授权使用 lark-cli 发新链接，但发送预检缺少 `im:message.send_as_user`，正在等待用户完成飞书 OAuth；不能以部署健康代替实际入队、Flomo 或飞书送达。
 
 ## 本轮已实现的机制与边界
 
@@ -29,7 +29,7 @@ DSH 工具桥绑定升为 **bridgeVersion 2**，每轮带宿主生成的 `runTok
 
 代码验证已覆盖管理器等待和已准入 AI 执行超过 60 秒后的首次工具调用、命令超时、父任务取消、子任务固定期限、跨轮后台收尾、旧尝试拒绝、诊断失败清理、DSH 桥与 lease、schema 和观察接口。最低支持版本 Node 22.13 的 325 项目标测试通过；managed jobs 专项 57 项通过，其中新增 15 项。组件 CI 已通过。上述均为代码与隔离验证证据，**不是 Flomo 或飞书真实送达证据**。
 
-后续按独立阶段推进：先核验发布成功、注册表精确版本与安装包；再停服备份、按 revision 替换本机配置并升级组件，核对 schema／会话／进程归属和 `30 / 1800 / 30` 节奏；最后使用新网页和新视频消息，逐项核对真实入队回执、自然批次、转写／入库、Flomo 回执及飞书批次通知。历史失败链接不自动重试，SDK 建工单不等同于 Collector 已入队，业务结果保存不等同于通知已送达。
+发布、停服备份、准确包替换、公开配置迁移和服务恢复均已完成，schema 17、原明确路由与 `30 / 1800 / 30` 节奏已核对。安装后 Collector 172/172 和实际固定入队命令 1/1 通过，均使用隔离状态。剩余验收是在用户完成飞书发送权限授权后，通过 lark-cli 发送新网页和新视频消息，逐项核对真实入队回执、自然批次、转写／入库、Flomo 回执及飞书批次通知。历史失败链接不自动重试，SDK 建工单不等同于 Collector 已入队，业务结果保存不等同于通知已送达。
 
 **以下原计划和历史记录原样保留。** 其中旧版本、原 60 秒窗口、历史验收失败与发布状态仅描述各自记录时点；本节替代预算机制的当前实施安排，不改写历史事实。
 
