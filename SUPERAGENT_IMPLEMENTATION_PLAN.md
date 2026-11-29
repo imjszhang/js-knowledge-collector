@@ -1,4 +1,178 @@
-**本轮 Superagent 调度修复与 Collector 接入实施计划**
+# Superagent 明确请求路由、stale 与执行生命周期实施计划
+
+2026-11-29 重新制定并获用户授权实施。**状态：B0–B6、C0 和 C5 已完成，组件已发布，2026-11-29 22:14:19（北京时间）本机完成标准升级并启用 explicit 路由；C6 等待用户新网页/视频的自然批次验收。** 本轮工作包含原型式明确请求路由、接单 `stale` 修复，以及原第二批 P2 进程监护、P3 执行预算。本文“历史计划与交付记录”以下保留过去的发布和验收事实；其中“R 独立排期、P2/P3 不进入本轮”等说法仅描述过去批次，由本节替代当前安排。
+
+实施基线：SDK 远端 `main=f146fb3c0dea0abc92f131c27e816bf4a0c52e3e`，相对审计源码仅 README/发布文档变化；skill `main=b866d4aa43f4fab1b5e0024009398c6fffcc6646`。实施前安装清单为 SDK alpha.23、longrun alpha.5，绑定 Node 24.22.1；当前已采用 SDK 0.16.0-alpha.0、longrun 0.2.0-alpha.6、skill 0.9.0，Node 沿用原版。明确路由、P2、P3 各自在独立分支实现，最后进入单独整合分支；候选阶段未修改在线安装，正式发布核验后才按 C5 停机升级。
+
+## 1. 目标、基线与职责
+
+目标：连续收到独立请求时，不因另一工单的普通运行变化无谓重评；符合明确请求合同的输入，在一次语义路由后由宿主核验、建单，省去重复候选评估。真实权限、目标或材料变化仍拒绝旧决定或有限重评。减少固定清理等待，保证执行预算覆盖应计入的等待与准备。
+
+| 核对对象 | 本轮基线与证据边界 |
+| --- | --- |
+| 原型 | `deepseek-ai/dsh-superagent-prototype@8c32a9dc5d72c033816c6a8110b37f40cf94fba4`；本轮直接阅读源码 |
+| SDK | `0.15.0-alpha.23`；审计工作树 `79301d154f65609d901546469b7920b2a275d019`，对应已验证 alpha.23 代码候选；正式发布来源为 `7385b640f7c6bb9d862b5d97b12d3a93b1678a87`。实施从届时最新正式兼容基线建隔离分支，先比较后续差异 |
+| Collector | `faf2a558510493f804bd010ff2fe38d6433c950e`；此前采用 skill `0.8.7`、longrun `0.2.0-alpha.5`。这是源码/部署记录基线，不是本轮新的在线健康检查 |
+| 历史故障 | 两次连续输入中视频在接单阶段因 `stale` 失败，后经授权恢复才入队；相邻上下文存在变化，但未保存每次提交时的完整差异，不能断言每次都是某一个字段触发 |
+
+组件与 Collector 的解耦是硬边界：SDK 负责消息身份、路由、领域决策、工单、执行与通知；skill 负责标准安装、绑定、配置及维护；longrun 维持公共调度/报告核对。Collector 核心继续负责自己的队列、有限批次、视频接入、入库、摘要与 Flomo。SDK 不加入 URL 收藏、`knowledge-intake`、视频或 Flomo 特判，Collector 核心不导入 SDK/longrun 或读写它们的私有数据库。仅在公开合同确需兼容时修改 Collector `adapters/`。
+
+业务配置保持 `schedule.intervalMinutes=30`、native tick `intervalSeconds=1800`；独立报告核对仍每 30 秒。保留原 nextDueAt 推进、错过周期处理、pause/disabled、在途锁及冻结批次成员。30 秒核对只处理报告，不能开采集批次；模型 deadline 不覆盖等待下一批或跨批次视频准备的业务时间。
+
+## 2. 原型做法与采用范围
+
+| 原型事实 | 当前 SDK 差异 | 本轮决策 |
+| --- | --- | --- |
+| [dispatch](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/8c32a9dc5d72c033816c6a8110b37f40cf94fba4/prompts/dispatch.md) 将 explicit 请求交给 route，inferred 接受仍走评估；不按主题相似关联旧单 | operator 先 `handleEvent`，其 `request` 再生成候选调用 `assess` | 明确请求增加版本化结构化路由；推断式请求保留评估；不凭“来自操作者”把问题、配置或跟进都视为新任务 |
+| [route tool](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/8c32a9dc5d72c033816c6a8110b37f40cf94fba4/src/app/tools/main.ts#L86) 调用 Engine，候选分别执行，单项拒绝不妨碍其他项 | 当前单协调事件的动作整体事务提交 | 首版按独立事件分别处理，保留单事件动作原子性；不新增跨事件 20 项部分成功 API，不将同一事件的回复与动作拆开提交 |
+| [Evals](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/8c32a9dc5d72c033816c6a8110b37f40cf94fba4/src/core/evals.ts#L131) 校验原 Trigger、已有决定、Eval、policy、explicit strength 与目标 | 当前协调层还要求所有工单/近期事件整包 context hash 不变 | 新路由采用原请求及动作所需前置条件；不得直接删除旧通用协调路径的全量 guard |
+| [Passes](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/8c32a9dc5d72c033816c6a8110b37f40cf94fba4/src/app/passes.ts) 在持久化后唤醒、合并调度 | alpha.20 已实现对应调度修复 | 复用已有 afterCommit/调度，不重写 P1，不新增 Collector 消息消费循环 |
+
+原型没有可直接替换当前三种外部 CLI 的 guardian。P2/P3 是当前组件公共基础设施修复，不能标记为直接移植原型。原型的明确请求也可因权限、期限或目标失效而被拒绝，不承诺“绝不 stale”或“瞬时入队”。
+
+## 3. R0：先冻结公共路由合同与兼容策略
+
+先在 SDK 提交合同、类型、状态迁移说明及失败用例，再实施行为。公共配置采用 `routingMode: legacy | explicit`（默认 legacy），由带 revision 的既有配置接口管理；公开 HarnessAssessor 增加可选只读方法 `routeExplicit(input)` 和 `explicitRoutingVersion: 1` 能力，输入区分 operator intent 与 source candidate。名称在合同提交中统一冻结，不能散落到 driver 私有配置或 Collector 环境变量。同步修改 `CoordinatorRegistry` 版本 hash、configure/CLI/online setting、类型、schema、序列化及 registry 能力检查；切到 explicit 时缺能力或方法即拒绝配置。旧自定义 assessor 继续 legacy，旧 `handleEvent/request` 兼容，不自动替换 Harness。
+
+公共模型输出增加独立的路由合同：`accept / attach / ignore / stop`，只引用本次宿主发出的 intent/candidate 引用及允许的目标。字段包含短标题/路由理由和必要目标引用；模型不能指定 actor、权限强度、执行配置、原文替代品、材料授权或任意 Trigger。明确问题、人工答案、恢复、管理、报告通知沿现有专用动作处理，不误建新单；推断式新工作回到正常 candidate assessment。
+
+首版每个 operator event 最多一个主要路由决定，新接单回执由宿主根据成功提交结果生成，不允许窄路由直接携带任意 reply。新合同另有无领域/外发副作用的 `defer`：问题、答案、恢复、管理或无法确定的意图可切换到完整旧协调；source candidate 的 defer 切到现有 assess。每个协调周期最多切换一次，阶段及其版本持久化，沿同一 event/generation/有效截止继续；旧阶段迟到回调失效，不能来回切换。完整路径重建对应上下文并使用独立 session、原严格校验；不会将窄投影结果直接套入旧动作。模型错误、超时或宿主拒绝不自动触发 fallback。旧路径仍保留单事件动作整体事务，失败不得生成成功回执。
+
+原型的一次 route 工具调用不等于本地保证只有一个模型 RPC：有界读取/格式纠错仍可多轮；验收证明的是符合条件时没有第二次候选语义评估。
+
+新模式、提示、投影、事件运行输入和持久决定记录都带版本。首次认领时固定合同；旧在途/失败事件保留原合同与恢复规则，已完成事件不重跑。新记录至少能追溯 event/generation、原来源、代理 Trigger、决定、目标、依赖版本、结果与回执。R0 必须确定旧包对新记录的拒绝或兼容行为：若不能证明安全读取，则提升状态最低读取版本/采用既有 schema 迁移机制；不能仅凭 schema 数字未变允许降级。
+
+## 4. R1：原请求身份与原子路由提交
+
+当前飞书操作者私聊在 `src/index.mjs:#receiveOperatorMessage` 保存原 Trigger，但以 operator-conversation 处理，不直接进入领域候选。现有 `request` 动作建立 local/operator 代理，`assessment-origin` 再关联真实操作者。`basePolicy` 与 `isOperatorTicket` 依赖这一表示，关系到授权、人工问题和飞书通知。
+
+首版沿用这个宿主代理表示，不迁移历史工单身份，不把原飞书 Trigger 生硬塞进只准入 local/operator 的领域路径，也不调用 `submit()` 伪造一条脱离原来源的新请求。
+
+实现一个公共宿主内部 helper，完成“已认证 operator event → 可追溯领域请求”转换：
+
+1. 接收阶段只保存既有原消息/CoordinationEvent；不提前 `receiveDomain`、不排一个会与路由竞争的 assessment。宿主根据项目和 event 身份生成稳定代理 ID，供本次路由引用。
+2. 在同一个提交事务中重载原 event、原 Trigger、当前 App/operator/chat/来源绑定、原文、event version/generation/owner、暂停与配置版本、有效截止时间和材料证明。代理本身不形成独立授权，所有判断回溯原输入。
+3. `accept` 成功提交时才创建或一致复用代理 Trigger，先写 origin 映射，随后 `receiveDomain → Engine.decide → #recordAccepted`，同时持久审计、结果和 Outbox。原文保留，标题不扩张 scope。事务结束时 pending 已被领域决定消费，afterCommit 唤醒不会再启动第二次 assessment。
+4. `attach` 复用领域关联及目标验证，消耗原请求并保存出处；需要代理输入时在同一事务内建立，不能遗留可二次接单的候选。`stop` 复用授权取消、目标 domain/assignment 检查，不把一般讨论当停止。`ignore` 保存明确决定，不建立执行工单。
+5. 始终走原有工单 metadata、材料绑定、执行准备/冻结、工作区、jobs profile、通知与人工输入路径。`#recordAccepted` 只是其中一环，不得用 new metadata 代替完整生命周期，也不得重冻旧工单。
+6. 提交前检查已有 origin/legacy request receipt、领域决定及 disposition；如已有关联，按现状态复用或返回明确拒绝，不能新建第二个代理。相同消息、重启、旧 generation、提交后回执未发送再恢复，均不得重复建单或发送成功回执。
+
+已有 native/source candidate 继续引用原 Trigger/Eval，不伪装成 operator。在 `#assess` 取得当前候选并按原语义处理 candidateDelivered 后，explicit 模式且候选 strength 为 explicit 时进入 `routeExplicit`；inferred 直接走现 assess，显式 defer 才在剩余预算内切至 assess。复用领域应用及 `#recordAccepted`，但拆开 `candidate-links.verify` 中的来源/Eval/目标身份校验与全卡片指纹：新路由验证真实投影/读集，不能原封套用全工单宽指纹重新引入无关 stale；legacy 保留原检查。
+
+原型同一 Eval 可合并多个 Trigger：首版不将它们擅自拆为“一消息一单”，复核候选成员及每个来源、材料授权。动作粒度沿现有 Engine：accept 决定整批 Eval；attach 消费指定 Trigger、按领域规则重排剩余；`decideTrigger(ignore/unavailable)` 只关闭指定输入；stop 绑定明确授权输入与目标。操作使 Eval 失效后须重读或拒绝旧结果，不能沿旧快照继续提交其他候选动作。多个独立 operator event 仍各自提交；一条消息内多个链接可由一张入队工单处理。
+
+相关文件：`src/index.mjs` 的 operator 接收、协调、assessment-origin、`#assess`、`#recordAccepted`；`src/coordinator.mjs` 的 applyAssessment；`src/runtime/operator-channel.mjs`、`coordination.mjs`；`src/policy.mjs`；`src/core/evals.ts`、Engine 的既有接口。优先提取并复用宿主校验，不改写已正确的领域核心。
+
+## 5. S：与新路由配套的 stale 合同
+
+不能用“模型最后选了 accept”倒推出其未依赖其他工单，也不能让模型自行声明读集。新路径须从输入开始采用可核验的宿主投影：
+
+- 默认给原消息、同来源有界会话、项目规则和必要的工单身份/关联信息；普通进程观测、恢复令牌和全 domain 的宽 `stateVersion` 不进入新建路由默认卡片。需要状态、恢复、答案、停止时显式读取当前详情。
+- 投影、提示、排序、截断和遗漏计数一起设计及版本化；不能只从 hash 移除仍提供给模型的字段。依赖包括查询匹配集合、成员新增/删除、“此前不存在”和分页版本，复用 `coordination-context.mjs` 的读集验证。
+- 新模式使用独立、按事件/尝试隔离的决策 session；同尝试内读取/纠错可延续。不得恢复旧全量上下文 session；历史对话只经宿主受控投影提供。新来源/材料路由与新合同不能共享不明历史。
+- 将全局材料配置/身份 revision 与本次实际暴露的 provenance/contentVersions 分开验证。现有 `#materialSessionScope` 聚合其他材料工单观测，不能直接沿用到新路径导致无关冲突，也不能放弃当前材料撤权、内容变化和目的地检查。
+- `accept` 验证原请求、当前资格、所属候选及其成员、幂等决定和实际读取依赖；`attach/stop/answer/retry` 另验证目标 domain/assignment/mandate/attention/recovery token。事务内先验证全部动作再整体应用，不能半套提交。
+- 旧通用 report/result/reply/manage 等路径仍沿现有严格 guard；本轮不把这些事件一并降为宽松路由。若改默认通用投影，须有独立合同和回归，不能顺手删除全量检查。
+
+新增结构化冲突诊断：event/attempt、阶段、冲突类别、资源 ID、前后版本、是否可重评；区分 event generation、authority、policy、target、read-set、material、deadline。记录 ID/摘要，不复制私有材料正文或凭据。真实 stale 沿原有限次数和有效截止重评，不重置期限或循环重试；撤权/归属失效明确终止。失败保留原输入和可查结果，“已保存消息”不能写成“已入队”。
+
+验收目标明确限定：A 发生新路由投影之外的进度变化时，B 的独立新请求可建单；B 实际读取且依赖 A 的状态时，A 变化仍必须正确重评。不能将全部自然语言输入都承诺为无冲突。
+
+## 6. P2：进程监护与清理
+
+按以下顺序实施，先正确性再性能：
+
+1. 根进程在登记阶段固定 PID＋birth，必须在 ack-child/交付 prompt 前完成，无法验证时不交付工作；父侧 fallback 使用同份初始身份，不在崩溃后重新捕获，已观察后代同样记录身份。完整有效快照才更新跟踪状态。失败、超时、截断和无效解析为 unknown，不能当成空树；根/进程组确认消失后封存，不重新认领复用号码。
+2. 新鲜扫描后向已核验受管对象 TERM；grace 内核验清空就返回，仍存活到期才 KILL 并继续确认。stop 幂等共用 promise，宽限期用单调时钟；unknown 保留 owner 并重试，不按陈旧集合盲目信号或报告完成。
+3. `ps` 改为异步、单个监护器最多一次扫描在途。普通请求合并；清理停止普通轮询、等待在途扫描，再获取清理边界后的新快照。保留约 100ms 观察目标，不用大幅降频掩盖开销。
+4. 返回执行结果必须同时满足进程树清空和 child close。不能先等 close 才清理，因为后代可能占住输出管道。Codex guardian 崩溃时 fallback promise 纳入完成链；DSH/Cursor 已有 fallback await，保留并加强身份交接。
+5. 说明并测试 guardian 向宿主转交已观察身份的范围，覆盖后代脱离父进程、guardian 异常退出。DSH preview 增加崩溃夹具后补相同契约；有意 held/handoff/preview 仍按租约、close/collect/dispose 清理，等待人工审核不永久占执行槽。
+
+修改覆盖：`src/drivers/posix-process-tree.mjs`、`app-server-supervisor.mjs`、`codex-supervisor.mjs`、`supervised-process.mjs`、`codex-app-server.mjs`、`dsh-native-preview.mjs` 及 `src/verification.mjs`。后者与旧 Codex guardian 仍被使用，不可漏改。异步化不等于消除重复扫描的所有 CPU 开销；ps＋kill 也不承诺找回从未观察到且主动隐藏的 daemon。
+
+## 7. P3：统一有效执行预算
+
+新增内部预算 helper 和可选运行输入 `deadlineAt`，保留 `timeoutMs/signal` 兼容。有效上限取现有截止与本轮局部上限较早者；在同一已生效尝试内，slot、read、格式纠错、stale、transient retry 不自行续期。预算用一致可注入时钟；执行耗尽与传输超时采用不同错误类别。
+
+| 入口 | 应保留的时间语义 |
+| --- | --- |
+| operator 新路由/旧协调 | 首次 begin 的截止；认领后的等待计入，自动重评不续期，显式手动 retry 才建立新协调周期 |
+| source candidate/Eval | 沿用首次 candidateDelivered 后生效的期限；尚未交付的占位截止不能直接当硬上限。暂停后按领域规则平移、到期有限 requeue 保留，旧尝试回调隔离 |
+| 新 explicit 路由转入完整评估 | 已生效的 event 与 Eval 截止取较早上限，不因转阶段重新给满额；在原 origin/阶段元数据中持久保存预算来源及 cap，重启不可丢失。不改变 legacy request 原有独立评估周期；已正常接受的 Worker 仍使用自己的执行预算 |
+| 普通 Worker | 维持取得执行资格后的执行预算，不突然把全部业务排队算入 timeout |
+| 恢复 Worker/child | 使用已有 recovery/job deadline；嵌套、多轮与等待不续期。保留预算过期后的 completed-result 只读 inspection，以采纳已完成结果；它不得开启新执行 |
+| continuation / DSH held resume | inspector 接受可选截止，无既有截止时保持自身计时；held resume 消耗 active-turn 上限，不能放宽后台 lease/preview TTL |
+
+`machine-guard.takeSlot/model` 在入队、每次抢槽、获得槽、ready 前后检查，过期清除等待/归还空槽，模型调用数为零。新 `routeExplicit` 必须加入 `machine-guard.driver` 的受管方法集合，与 assess/handleEvent 使用相同 slot、取消和归属合同；不会开放 Worker 工具。一个调用超时不得取消其他调用共享的身份探测；不能简单 Promise.race 后释放仍在工作的 owner。
+
+`turn-assessor`、bounded assessment/work-event 及新 routing turn 的读取、纠错、退避都继承同一上限，异步返回后再检查，迟到结果不提交。Codex timer 从 run 入口覆盖隔离预检，预检支持取消；RPC 取自身上限与总剩余较小值，保留现有 startup 配置。DSH/Cursor 已从版本探测前计时，补绝对上限、直接 SDK 与 held resume，不能机械增加 Codex 式启动 RPC 超时。移除实际执行中由 100/1000ms 参数下限引入的延期。
+
+执行截止后仍等待工具/guardian 清理完成再释放归属和槽位。旧自定义 Harness 不支持新字段时仍使用 timeoutMs/signal；不能取消其任意 I/O 时拒绝迟到结果并保留实际归属。暂停、恢复和新 Eval 周期是领域状态转换，不以“所有 deadline 永不变化”破坏已有规则。
+
+## 8. 提交顺序与发布门槛
+
+| 阶段 | 交付 | 依赖及完成门槛 |
+| --- | --- | --- |
+| B0 | 更新基线、最小复现、合同/能力/schema/迁移及测试设计 | 固定原型和 SDK 来源；保持历史改动；先确定旧包遇到新状态的行为 |
+| B1 | 原请求 helper、确定性映射、路由领域应用、材料/目标校验 | 幂等、权限及回滚测试先通过；不得新增第二次候选模型评估 |
+| B2 | 新投影/读集/session、stale 诊断、三个内置 adapter schema/prompt 与旧 Harness 兼容 | 与 B1 组成完整路由 PR，未完成保护前不能启用；跨事件独立、单事件原子 |
+| B3 | P2 身份与 unknown → 清理完成即返回 → 异步扫描 → fallback/preview | 独立 PR；进程退出证据及性能基准通过 |
+| B4 | P3 helper/types → host/slot → assessor/routing → 三种 native driver/resume | 独立 PR；覆盖 B1/B2 新入口，依赖 P2 的正确清理完成条件 |
+| B5 | SDK 完整检查、干净包、skill/longrun 通用合成消费者 | 路由、P2、P3 各自通过，整合后再全量；准确版本/peer；通用检查决定是否可发布 |
+| C0（可并行） | Collector 隔离候选验收 | 准确绑定、native 合同 0 skip、核心独立运行；通过后才可采用 |
+| B6 | SDK OIDC 发布、来源与包核验；skill 版本/用法更新 | 发布与部署分别记账；longrun 仅确有公共兼容改动才单独发版 |
+| C5 | Collector 标准升级并通过公共 revision 配置启用路由 | C0 及准确正式包都已就绪；除明确启用路由和必要兼容迁移外，保留原配置/业务状态 |
+| C6 | 新网页/视频连续输入、自然批次及真实送达验收 | 分别记录接单、入队、采集、Flomo、状态核对与飞书证据 |
+
+B1/B2 共同完成明确请求与 stale 修复，不再将 R 排除在本轮外。P2/P3 可以在隔离分支准备，最终整合新路由入口后验收；不能用性能修复通过替代路由正确性。组件可在 B5 通过后发布，不依赖 Collector 私有环境或业务成功；Collector 特有失败阻止 C5，不自动阻止通用发布，若揭示公共合同缺陷则回到对应组件修复。本轮计划不包含进程池、自动换 Harness、新采集能力、FSEvents 专项或历史业务自动重放。
+
+## 9. 必需测试与证据
+
+组件测试使用合成项目、fake Harness/clock、隔离 SQLite、本地 Node 子进程，不依赖 Collector 代码、私有消息或生产账号。
+
+| 验收组 | 必须证明 |
+| --- | --- |
+| 明确路由 | 明确新任务只经一次语义路由；问题/管理/人工答案不建单；inferred 仍评估；原文与来源不被标题重写；显式关联、人工停止与主题相似区分 |
+| 连续输入 | A 运行观测持续变化时独立 B 正常提交；相同会话多请求分别推进；一个事件失败不阻塞另一个；原候选 batch 成员保持，不能丢消息或重复决定 |
+| stale | 真实读集、查询新成员/缺失项、目标 assignment/attention、材料内容变化正确拒绝；投影外观测不触发新路由 stale；冲突可定位 |
+| 权限 | App/operator/chat/来源变更、撤权、pause、材料撤回/目的地改变、PR 归属及 mandate 失效均不能提交旧决定；本地代理不扩大权限 |
+| 原子与恢复 | 同消息重放、两个 owner、旧 generation、事务第二动作失败、崩溃在提交前/提交后/发送前；一份决定、一张预期工单、一份成功回执，无半套记录；legacy origin 可识别 |
+| 跨实现 | Codex/DSH/Cursor 都走同一公共路由边界；旧自定义 assessor 继续 legacy，错误能力声明拒绝；defer 一次切换、独立上下文/会话、重启后 cap 保留、旧阶段无副作用；新投影不能复用旧 session；正常压缩事件兼容回归保留 |
+| P2 | 自然退出、TERM 快速退出、抗 TERM/无继承管道后代、根先退出、PID 复用、scan unknown/慢扫描、重复 stop、guardian 崩溃；身份核验前不交付 prompt，崩溃不重新认领号码；driver promise 结束当下已清理，单次扫描在途且 IPC 可响应；held lease 不误杀 |
+| P3 | 包括新 routeExplicit 的排队耗尽零模型启动、部分等待扣减、ready 共享探测、预检耗尽、读取/纠错/路由重评不续期、迟到结果拒绝；跨阶段/重启保留 cap，legacy 原语义、暂停 Eval/恢复结果 inspection/child/DSH resume 均保留 |
+| 消费者隔离 | 不安装自动化体系仍能用 Collector CLI/MCP 入队及有限批次；候选包正确绑定且 native 合同 0 skip；SDK 通用测试不 import Collector |
+
+针对现有测试扩展 `w2-coordination-runtime`、`w8-w11-coordination`、assessment/context/material/operator/Feishu/Harness 测试，新增明确路由与进程树单测；P2 扩展 Codex/DSH/Cursor、verification、preview、handoff；P3 扩展 machine/slots、identity refresh、recovery/jobs/continuation。按最终测试命名定位，不仅测试模型 JSON 形状。
+
+SDK 执行完整 `npm run check`（含 core、类型、测试与 pack）；各组件按自身脚本执行检查。记录 Node 最低支持版本及部署版本。性能记录分接单、等槽、准备/启动、模型、清理；用确定性 fixture 证明无固定 grace 等待，用多次样本记录中位数/p95，不设苛刻毫秒门槛，不用总耗时推断模型限流原因。
+
+## 10. Collector 采用、发布、回退与真实验收
+
+候选消费者通过标准 skill binding 解析准确 SDK，验证 longrun peer 同样解析该包。`adapters/native-contract.test.mjs` 缺绑定会 skip，因此必须断言 0 skip，不能拿普通测试绿色代替候选兼容。通过固定受管命令向临时业务库实际入队，核对任务 ID/数量及选项，不仅检查模型回复。
+
+保留 `adapters/configure-superagent.mjs` 的项目规则：裸链接是否收藏由项目知识决定；入队 Worker 写请求文件、使用固定 `knowledge-intake` profile、读取 durable receipt 成功后才报告入队。Collector 的请求幂等限定工作区，不能替 SDK 防止重复建单。批次报告提交继续 `managedJobs:false`、`operatorNotifications:true` 和固定 hostReference，不继承入队权限、不重新采集。Flomo 默认/显式关闭、视频跨批次等待、摘要门槛、发送 uncertain 处理不变。
+
+组件源码、测试和通用文档分别提交所属仓库；Collector 仅提交适配必要改动、测试、采用计划及验证记录。SDK 按 `docs/releasing.md` 走 GitHub OIDC，核对 CI 源提交、registry integrity/provenance、干净安装及 Release；不从本机 npm publish。skill 更新准确组合及公共路由配置说明，不塞入 Collector 私有业务规则。
+
+升级流程：盘点共享包使用者及实际服务/Node/可执行文件/env/wrapper；停止受影响服务和观察者，确认受管进程退出，一致备份并保存原运行意图；按既有标准流程卸载注册、安装准确正式包、重绑并按原参数重装。通过公开配置 revision 启用新路由；恢复前对比业务表、App/operator、游标、origin/receipt、旧工单冻结配置、nextDueAt、30/1800/30 参数。原 paused/disabled 不擅自启用，旧失败不因升级重试。
+
+回退先判断新路由记录、schema/reader 版本、升级后输入与外发事实。尚无新写入且兼容已验证时才可恢复升级前一致状态；已有新输入、决定或消息后不能直接覆盖旧库/手改 action 或游标。保留事实并通过支持的兼容恢复或修复前进。即使 schema 未变，也不能假定旧包认识新 action。出现真实故障先定位所属层，不自动切换执行器或重放业务。
+
+真实验收使用用户新发送的网页及有足够语音内容的视频链接，连续输入以覆盖本次问题；已有授权只按约定范围使用，不重放历史失败。追踪原消息 → 路由决定 → 工单 → managed job → Collector job 的唯一映射：
+
+1. 接单阶段未执行采集/转写/Flomo；只有 Collector receipt 成功且有任务 ID 才称“已入队”。路由接受回执只称“已接单”。
+2. 等待自然 1800 秒 tick；记录冻结成员、批次起止、nextDueAt 和新链接留待下批的行为，不手动 tick/collect/retry 冒充自然成功。
+3. 视频可跨批次等待；分别核对字幕/转写正文、入库、摘要和 Flomo 实际 HTTP/业务回执。短转写导致摘要失败如实记录，不能改阈值凑成功。
+4. 现有 watcher 的 30 秒核对独立推进报告状态；压制文件事件的隔离测试中仍能收敛且批次数不变。真实报告继续核验 hostReference/domain/assignment。
+5. 每批通知核对唯一 Outbox 发送记录及同一 bot 平台读回；`ticket_completed` 不代替送达，平台读回不代表本人已读。未知发送不自动补发。
+
+完成标准分四层记录：源码/测试通过、组件已发布、Collector 已采用、真实业务验收。任何一层失败不能写成另一层成功。制定计划时没有执行发布、升级、消息重试或采集；实施后的分阶段证据见 `VALIDATION.md`。历史 alpha.23 的测试数量与结果不作为本轮新实现的通过证据。
+
+---
+
+## 历史计划与交付记录（保留）
+
+**此前 Superagent 调度修复与 Collector 接入实施计划**
 
 **后续实施：报告工单状态可靠同步（2026-11-29，已发布并完成本机升级）**
 

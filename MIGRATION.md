@@ -28,11 +28,15 @@ flowchart LR
 
 ## 安装与绑定
 
-当前核验并部署组合：skill `v0.8.7`，js-superagent `0.15.0-alpha.23`，js-longrun `0.2.0-alpha.5`，飞书 SDK `1.76.0`。SDK alpha.23 修正压缩项可扩展元数据被封闭白名单误拒的问题；正式发布、准确 registry 兼容 CI、tag / Release 下载回读均已通过。本机于 2026-11-29 **18:22:20**（北京时间）完成标准升级，83 项独立只读复核通过；两条原批次通知随后各恢复一次，均由同一机器人身份从飞书平台回读确认，旧失败历史保留。采集仍为每 30 分钟，原生 tick 1800 秒、状态核对 30 秒。网页 Flomo 成功；本次视频已转写入库，但因转写过短未生成摘要、未发送 Flomo，这项业务边界未修改。来源记录在 `.agents/skill-sources.json`，发布、本机采用和通知验收分别见 [VALIDATION.md](VALIDATION.md)。绑定保存于用户运行目录，不提交到 Git。以下为首次部署示例。
+当前核验并部署组合：skill `v0.9.0`，js-superagent `0.16.0-alpha.0`，js-longrun `0.2.0-alpha.6`，飞书 SDK `1.76.0`。本机于 2026-11-29 **22:14:19**（北京时间）完成标准升级，通过公开修订接口启用 `routingMode: explicit`，状态 schema 16；Superagent 与 longrun 均 healthy。来源记录在 `.agents/skill-sources.json`，发布、状态比对和验收分别见 [VALIDATION.md](VALIDATION.md)。采集仍为每 30 分钟，原生 tick 1800 秒、独立状态核对 30 秒。升级前的队列、批次、回执、知识与业务配置保持不变；本轮新链接的自然批次及真实外发验收待进行。绑定保存于用户运行目录，不提交到 Git。
+
+明确请求路由、stale 依赖校验、进程清理和模型执行预算由 SDK 实现；longrun 仅调整公共 peer 兼容，Collector 核心没有改动。Collector 通过公开配置采用，自己的队列、批次与 Flomo 不依赖组件内部实现。正式绑定下 `npm test` **164/164**、`npm run test:routing` **1/1** 通过且无跳过。后者在临时项目调用实际固定入队命令，核对队列 ID、Flomo 默认/显式关闭、消息重放和报告权限；旧 SDK 会明确失败，不静默跳过。它不运行采集、真实模型或外发消息。
+
+正式采用时，在服务停止且已有一致备份后，通过公开 `configureCoordinator({ routingMode: 'explicit' }, { expectedRevision })` 切换；读取当前 `coordinatorStatus().settings.revision`，不重写原 assessor、策略或业务配置。此操作要求支持 version-1 路由的 assessor，并由 SDK 升级到 schema 16；普通安装保持 legacy，切回 legacy 也不降低 schema。新路由回执只证明已建工单，Worker 读到 `knowledge.receipt.json` 的成功结果及任务 ID 后才证明已入队。采集仍等待自然 30 分钟批次，报告状态独立每 30 秒核对。旧失败工单不因升级自动重试。
 
 ```sh
 npm ci
-npm install -g js-superagent@0.15.0-alpha.23 js-longrun@0.2.0-alpha.5 @larksuiteoapi/node-sdk@1.76.0
+npm install -g js-superagent@0.16.0-alpha.0 js-longrun@0.2.0-alpha.6 @larksuiteoapi/node-sdk@1.76.0
 node .agents/skills/js-superagent-skill/scripts/components.mjs --project "$PWD" bind --source global
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" init --workspace auto --driver codex-app-server --codex-path /absolute/compatible/codex
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" upgrade
@@ -41,7 +45,7 @@ node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PW
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" setup check --check-connections
 ```
 
-以上 `init` 仅首次部署执行；已有部署保留身份。升级共享包前停止受影响服务、核验退出并一致备份，再用原绑定正式卸载服务注册；准确版本安装完成后以 `bind --source global --replace` 重绑，按原 wrapper、环境及参数重装，核验状态后恢复原运行意图。首次 `init` 不代表观察能力已经就绪，仍须通过公开 `upgrade` 完成所需 schema 15 及身份升级后再同步技能知识，不能手改 schema 或技能兼容表。
+以上命令为首次部署示例，普通安装仍保持 legacy；明确路由按上文的公开修订接口单独启用。`init` 仅首次部署执行；已有部署保留身份。升级共享包前停止受影响服务、核验退出并一致备份，再用原绑定正式卸载服务注册；准确版本安装完成后以 `bind --source global --replace` 重绑，按原 wrapper、环境及参数重装，核验状态后恢复原运行意图。首次 `init` 不代表观察能力已经就绪，仍须通过公开 `upgrade` 完成所需 schema 15 及身份升级后再同步技能知识，不能手改 schema 或技能兼容表。
 
 Codex 必须支持 Superagent 要求的隔离能力。实测 Homebrew Codex 0.135.0 缺少 `plugin_discovery_prefetch` 标志，模型调用前即被拒绝；本机 ChatGPT 附带的 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex` 0.171.0-alpha.13.2 已通过隔离入队实测。其他机器以实际能力检查为准，不移除隔离要求。
 

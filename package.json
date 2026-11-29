@@ -14,6 +14,7 @@
     "preview": "npx serve docs -l 3000",
     "cli": "node cli/cli.js",
     "test": "node --test cli/lib/*.test.js cli/lib/media/*.test.js mcp/*.test.js adapters/*.test.mjs",
+    "test:routing": "node --test adapters/explicit-routing.acceptance.mjs",
     "knowledge": "node cli/knowledge.js",
     "mcp": "node mcp/server.js",
     "worker": "node cli/worker.js",
