@@ -30,7 +30,7 @@
 
 longrun 管理一个常驻 `watch` 和一个兜底 `tick` 定时入口；二者沿用同一个项目业务 wrapper。默认每小时检查，调整检查频率不修改各任务自身的冷却和额度。不要把 longrun 塞进 superagent 的 service manager，也不要另开飞书连接或消息消费者。
 
-支持观察合同的组合（js-superagent `0.15.0-alpha.21`、js-longrun `0.2.0-alpha.5`）在同一个 `watch` 内增加独立的状态核对，默认 30 秒。文件事件只负责加快读取；即使没有文件事件，watch 也通过公开只读 observer 核对持久状态。`--reconcile-interval-seconds` 调整这一观察周期，`--interval-seconds` 仍调整业务 tick；两者不得互相替代。新观察路径要求公开能力匹配，缺失能力时明确失败，不回退为每轮 `.init()`。
+支持观察合同的组合（js-superagent `0.15.0-alpha.21` / `0.15.0-alpha.22`、js-longrun `0.2.0-alpha.5`）在同一个 `watch` 内增加独立的状态核对，默认 30 秒。文件事件只负责加快读取；即使没有文件事件，watch 也通过公开只读 observer 核对持久状态。`--reconcile-interval-seconds` 调整这一观察周期，`--interval-seconds` 仍调整业务 tick；两者不得互相替代。新观察路径要求公开能力匹配，缺失能力时明确失败，不回退为每轮 `.init()`。
 
 可信宿主可使用公开 `routes.reconcile` 核对多个待收尾事项。通用组件不读取宿主的业务表；宿主适配器负责自己的引用、锁及幂等更新。核对不能开启业务回合，暂停后的在途结果仍可按既有合同收尾。适配器的历史补缺与快速核对可以分开：启动及业务 tick 修复漏建记录，周期只读活跃记录；部署验收必须分别说明覆盖范围。
 
