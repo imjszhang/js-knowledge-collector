@@ -220,7 +220,7 @@ skill [v0.8.5](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.
 
 一致备份、阶段回执和独立验收原始记录保存在本机私有维护目录 `~/.js-superagent-maintenance/collector-reconcile-alpha21-20261129/`；其中 `independent-readonly-validation/result.json` 记录上述检查。配置、凭据、运行库及原始私聊数据未提交到 Git。发布和离线候选证据与实际部署证据分别保留。
 
-### 新样本与通知兼容修复（组件已发布，本机升级及通知恢复待验收）
+### 新样本与通知兼容修复（按发生时点记录）
 
 用户在 16:10:12、16:10:43 通过原机器人私聊提交新的网页和视频。网页于 16:11:43.757 新增入队，视频首次接单因三次 `stale` 失败，尚未建工单或入队。相邻原生评估输入的变化来自前一网页工单的恢复版本、执行和报告状态；SDK 的整份协调上下文版本校验拒绝了旧评估结果。该校验与三次上限在 alpha.20 → alpha.21 未改；材料绑定为空、项目事实逐字不变，排除了本轮文档编辑与快速核对重写事实。提交瞬间的完整对照未持久化，不能逐次断言是哪一个执行检查点触发。这个既有接单并发问题没有混入本轮观察器修复。
 
@@ -255,3 +255,27 @@ SDK [v0.15.0-alpha.22](https://github.com/imjszhang/js-superagent/releases/tag/v
 配套 skill [v0.8.6](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.8.6) 经 [PR #21](https://github.com/imjszhang/js-superagent-skill/pull/21) 合并，来源 `011463a178ff663d909fb402c8263dde990525b6`，annotated tag 对象 `74161aa1a254f8efa88b66cb1ae432fa3022bc10`。[main CI](https://github.com/imjszhang/js-superagent-skill/actions/runs/46247004417) 与 [tag CI](https://github.com/imjszhang/js-superagent-skill/actions/runs/46247127243) 均成功，准确 registry SDK alpha.22 / longrun alpha.5 组合 **59/59**，无跳过。Release 下载回读校验包及校验文件，归档 SHA-256 为 `62ea9cbed02a2766b474854740a8e9a6cd00d4e367dfcacb2301d412dc08e7ee`；本项目所含 23 个安装文件与该 tag 的内容、可执行位逐项一致，来源账本同步到此 tag。
 
 本次 Collector 配套提交仅更新上游 skill 安装副本、来源账本和文档，不修改核心、依赖或 adapter。上述候选的 **164/164** 结果保持其验证范围，文档更新不重复触发真实采集。发布验收完成后，本机仍为 SDK alpha.21 / skill 0.8.5；下一步按标准停机、一致备份、重绑和原参数恢复流程采用正式版本，保持业务 30 分钟、原生 tick 1800 秒及状态核对 30 秒。两条原失败报告事件继续保留；升级、恢复原通知与平台实际送达各自验收，不重跑采集或 Flomo。
+
+### alpha.22 本机受控升级与独立复核
+
+2026-11-29（以下均为北京时间），按已验证的单消费者维护流程完成四个独立阶段：**17:32:51.580** 完成排空、退出核验与一致备份；**17:33:09.626** 写入准确发布包及源码安装回执；**17:33:24.499** 完成原参数重新注册，服务仍保持停止；**17:33:35.542** 恢复原运行意图。安装阶段时间取 `installed.json` 写入时间，其余取阶段回执的 `at`。旧服务通过标准入口卸载，新版本标准重绑并按原 wrapper、环境和参数重装，没有初始化新项目或直接修补共享包。
+
+本机 Collector 采用已合并来源 `57983eac4064eeee32d34c15b73df3af5c8ea039`，SDK 为 `0.15.0-alpha.22`，skill 为 `0.8.6`，longrun 仍为 `0.2.0-alpha.5`。停止后的 runtime、knowledge、jobs、schedule 全部非内部表行生成一致基线；安装和重新注册后、恢复服务前逐项一致，业务配置与原环境也未改变。每 30 分钟采集、原生 tick **1800 秒**及状态核对 **30 秒**均保留。此处的数据不变结论截至恢复服务前，后续正常服务写入另行核验。
+
+**17:33:51.772** 独立只读复核 **83 项通过**：Collector 提交准确且工作区干净；组件实际版本、绑定 manifest、Node、wrapper 参数与原环境一致；skill 23 文件内容及可执行位匹配正式 tag；两项公开服务 health 均 healthy。已完成视频文章和任务整行、外部 archive 的 prepare/catalog 行、媒体及转写文件哈希均与升级前相同。两条原失败报告事件的原始 JSON 哈希亦完全相同，仍为 `failed` 且无活跃尝试。所有 SQLite 使用只读连接并在检查后关闭，未触发采集、转写、Flomo 或通知重试。
+
+阶段回执、一致备份及独立复核证据保存在私有目录 `~/.js-superagent-maintenance/collector-compaction-alpha22-20261129/`，独立结果为 `independent-post-upgrade-review.json`。外部 yt-study-archive 不在本次升级写入范围，也未纳入 Collector 回滚备份；对应已完成行和素材通过独立哈希复核其未变化。
+
+独立复核通过后，**17:34:10** 仅对第一条原失败报告事件调用一次标准人工恢复入口；**17:34:50.551** 该尝试再次以 `inspection` 失败，原因是 `Coordinator received an invalid App-server compaction item`，没有发送通知。第二条仍未恢复。alpha.22 的本机采用及健康检查通过，不等于真实通知恢复通过；实际压缩帧与校验规则的差异继续调查。此次操作没有新建采集批次或重发 Flomo，原失败历史继续保留。
+
+### alpha.23 协议修正与发布验证（本机尚未采用）
+
+后续对照本机 Codex 生成的正式协议 schema 和实际帧，确认压缩项是可扩展 object；alpha.22 的封闭字段白名单误拒了协议允许的元数据。[SDK PR #31](https://github.com/imjszhang/js-superagent/pull/31) 将边界收敛到实际消费的合同：method/type、无 RPC 请求 ID、当前 thread/turn 归属及必要核心字段继续严格校验，未消费的 metadata 不额外套封闭白名单；工具调用、审批和未知执行项仍拒绝。修复只在 SDK，Collector 核心、依赖与 adapter 均不改，也不通过重试业务或放宽安全边界绕开驱动错误。
+
+干净候选来源 `79301d154f65609d901546469b7920b2a275d019`，SDK tar SHA-256 为 `4b5dc748f1dc464262676763b70f32bbc13d40b8b9676d04a32f181d38ccb5c1`。隔离标准绑定的 skill Node 22.13 **59/59**、Collector Node 24 **164/164**，均无失败、取消或跳过，longrun 的实际 peer 与所选 SDK 为同一安装。[PR CI](https://github.com/imjszhang/js-superagent/actions/runs/46249384888) 的 Node 全量 **1840/1840**，core / SQLite 各 **154/154**，最低 Node 检查 **44/44**，干净包检查通过；不以本机定向测试替代正式 CI。
+
+SDK [v0.15.0-alpha.23](https://github.com/imjszhang/js-superagent/releases/tag/v0.15.0-alpha.23) 正式来源为 `7385b640f7c6bb9d862b5d97b12d3a93b1678a87`，[OIDC 发布 run 46250171842 / attempt 1](https://github.com/imjszhang/js-superagent/actions/runs/46250171842/attempts/1) 成功，正式发布 workflow 同样通过 **1840/1840** 及 core / SQLite 各 **154/154**。构件、registry 和干净安装三阶段均通过，tar SHA-256 与候选一致，npm 签名及 provenance 已核验对应此源码与工作流；`alpha` 指向 alpha.23，`latest` 保持 `0.14.0-alpha.0`。公开 observer 能力通过，缺失项目状态时拒绝且未创建状态。
+
+配套 skill [v0.8.7](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.8.7) 经 [PR #22](https://github.com/imjszhang/js-superagent-skill/pull/22) 合并，正式来源 `b866d4aa43f4fab1b5e0024009398c6fffcc6646`；[准确 registry CI](https://github.com/imjszhang/js-superagent-skill/actions/runs/46251236084) 在 Node 22.13 安装 SDK alpha.23 / longrun alpha.5，实际 **59/59**、无跳过。[main CI](https://github.com/imjszhang/js-superagent-skill/actions/runs/46251357816) 与 [tag CI](https://github.com/imjszhang/js-superagent-skill/actions/runs/46251467114) 均成功。Release 下载回读的归档 SHA-256 为 `f6af09bcc8e0cf375640a7cb17df9ecd0cce5197ec8b4761c271de541b029371`，校验文件与 tag 一致；本项目所含 23 个安装文件与正式来源逐字节及可执行位一致，来源账本同步为 `v0.8.7`。这些发布事实不等于本机已采用。
+
+当前本机仍为 SDK alpha.22 / skill 0.8.6。17:44:17 的独立升级前基线中，第一条原通知为 `failed`、`attempts=2 / generation=3`，第二条为 `failed`、`1 / 1`，均无活跃尝试；完整事件 JSON 指纹已保留。视频文章、任务、外部 archive 行及媒体/转写均与前次维护基线一致。alpha.23 维护和两条原事件恢复将在发布验收后按原授权分开执行；采集继续 30 分钟、tick 1800 秒、核对 30 秒，不重跑采集或 Flomo。
