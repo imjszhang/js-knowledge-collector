@@ -12,6 +12,7 @@ import { importComponent, inspectComponents } from '../.agents/skills/js-superag
 import { JobStore } from '../cli/lib/job-store.js';
 import { readSchedule } from './schedule-state.mjs';
 import { REQUEST_FILE, RECEIPT_FILE } from './intake.mjs';
+import { intakeJobLimits } from './managed-jobs-settings.mjs';
 
 const consumer = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const route = (input, kind = 'accept') => ({ kind,
@@ -74,12 +75,20 @@ test('explicit routing reaches the trusted queue command once per message and ne
         } }),
     }] });
     runtime = sdk.createProjectAgent({ projectRoot: root, workspace: 'copy', harnessRegistry: registry }).init();
-    runtime.configureExecutor({ driver: 'collector-contract' }, { expectedRevision: 0 });
-    runtime.configureJobs({ paths: [REQUEST_FILE, RECEIPT_FILE], profiles: {
+    runtime.configureExecutor({ driver: 'collector-contract', timeoutMs: 30000 }, { expectedRevision: 0 });
+    runtime.configureJobs({ paths: [REQUEST_FILE, RECEIPT_FILE], limits: intakeJobLimits(), profiles: {
         'knowledge-intake': { id: 'knowledge-intake', kind: 'command', version: '1', command: process.execPath,
             args: [path.join(consumer, 'adapters/intake.mjs'), '--config', configPath],
             environment: 'host', allowHostExecution: true, timeoutMs: 10000 },
     } }, { expectedRevision: 0 });
+    await runtime.prepareExecution(); // Explicit fixture setup establishes observer identity; observation never repairs it.
+    const observer = sdk.openProjectObserver({ projectRoot: root });
+    try {
+        const settings = observer.readJobsSettings().settings;
+        assert.equal(Object.hasOwn(settings.limits, 'maxDurationMs'), false);
+        assert.equal(settings.limits.backgroundTimeoutMs, 1800000);
+        assert.equal(settings.limits.maxPreviewTtlMs, 1800000);
+    } finally { observer.close(); }
     runtime.configureCoordinator({ assessor: { driver: 'collector-contract' }, workflowMode: 'continuous', routingMode: 'explicit' }, { expectedRevision: 0 });
     const initialSchedule = readSchedule(config);
     for (const [index, text] of [...requests.keys()].entries()) runtime.coordinate({ id: `synthetic-message-${index}`, text });

@@ -51,6 +51,30 @@ Codex 必须支持 Superagent 要求的隔离能力。实测 Homebrew Codex 0.13
 
 setup 使用公共 SDK 修订接口，配置固定的 `knowledge-intake` profile、Worker 的业务合同，以及项目运行目录 `knowledge/project.md`（已有文件保留）。后台使用技能的 `project-agent.mjs` 包装入口在启动前同步协调者知识。原生 worktree 来源于已提交版本；入队脚本由受信 profile 的绝对路径指向宿主安装，不依赖未提交代码出现在 worktree 中。
 
+## 阶段预算迁移（2026-11-30 候选，尚未部署）
+
+候选组合为 skill `0.10.0`、js-superagent `0.17.0-alpha.0`、js-longrun `0.2.0-alpha.7`。本段描述待实施的部署步骤，不表示 registry 发布、本机升级或真实采集验收已经完成；上文的已部署版本记录仍有效。
+
+SDK 移除从作业管理器创建时开始倒计时的 `limits.maxDurationMs`。新执行只有阶段明确的限制：本轮有效执行预算、命令实际启动后的 profile 超时、允许跨轮任务的后台收尾期限和人工预览 lease。Collector 核心不接入这些时钟；接单命令仍只保存业务队列并返回回执，profile 超时保持 30 秒。
+
+新配置使用 `backgroundTimeoutMs` 和 `maxPreviewTtlMs`，默认各 1800000 毫秒；它们不决定采集周期。迁移将旧 `maxDurationMs` 删除，新后台收尾期限使用默认 1800000 毫秒，原值单独保存为 `maxPreviewTtlMs`，避免无意放宽已有预览权限。旧作业、失败记录及已经保存的绝对 `deadlineAt` 不会被重写。运行时没有旧预算模式开关；新旧字段混合的配置需要先检查，迁移不会猜测覆盖。
+
+部署时：
+
+1. 先盘点共享 SDK 的使用者和在途任务，停止受影响服务并确认进程归属已经清理；保留业务配置、SDK 状态、绑定、服务注册和队列/回执的一致备份。
+2. 仅在候选已发布且完整性、准确组合测试通过后，更新 skill 与组件，使用标准绑定重绑，保留原 wrapper、环境、App、策略、操作者及运行意图。不重跑首次部署的 `init` 或完整 `configure-superagent.mjs`。
+3. 在停止状态用以下只读预览检查预算差异，再把输出中的 revision 传给 apply。预览只调用 SDK 公开 observer；apply 只通过 `configureJobs` 变更预算配置并推进 schema 17，不重配 executor、profile、提示词或知识。
+
+```sh
+node adapters/migrate-managed-jobs.mjs
+node adapters/migrate-managed-jobs.mjs --apply --expected-revision REVISION_FROM_PREVIEW
+```
+
+4. 重复预览应返回 `unchanged`。核对固定入队命令仍为 30 秒、原 profiles/paths/并发/深度/子执行器不变，既有 deadline 与通知事实未重写，然后按原运行意图恢复服务。
+5. 核对 `schedule.intervalMinutes=30`、原生 tick 1800 秒、报告 reconcile 30 秒、原 `nextDueAt` 不变。用新请求验证实际入队与自然批次；升级不自动重放旧视频、重转写、重发 Flomo 或历史通知。
+
+schema 17 是新写者屏障，旧 SDK 不能继续写入。恢复服务前且尚无新事实时，可按一致备份回退整组版本、绑定和状态；收到新输入或形成外发事实后，不能直接覆盖旧数据库或只降级 npm 包，需要保留新事实并采用受支持的前向修复。知识同步能识别 schema 17 不代表自动迁移或可安全降级。
+
 ## 独立配置
 
 复用已有 `dbPath`，不复制或清空文章库。例子：

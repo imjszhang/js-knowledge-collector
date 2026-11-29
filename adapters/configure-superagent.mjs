@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { importComponent } from '../.agents/skills/js-superagent-skill/scripts/components.mjs';
 import { resolveRuntimeConfig } from '../cli/lib/runtime-config.js';
+import { intakeJobLimits } from './managed-jobs-settings.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const intakeKnowledge = `本项目采用异步收藏：收到明确收藏请求后仅提取 URL、批量入队并报告回执，不在接单工单内抓取、总结或运行批次。用户在已配置的收藏入口发送链接可按收藏意图处理；纯阅读/解释请求不自动收藏。
@@ -19,12 +20,14 @@ export async function configure({ configPath, codexPath }) {
     const sdk = await importComponent(root, 'js-superagent');
     const agent = sdk.createProjectAgent({ projectRoot: root }).init();
     try {
+        const jobs = agent.getJobsSettings();
+        // Check migration before changing any executor, profile or prompt settings.
+        const limits = intakeJobLimits(jobs.settings?.limits);
         const previousExecutor = agent.getExecutorSettings();
         const effective = agent.executorStatus().effective;
         const previous = effective?.driver === 'codex-app-server' ? effective : {};
         agent.configureExecutor({ ...previous, driver: 'codex-app-server', executable: codexPath ?? previous.executable ?? 'codex',
             enableManagedJobs: true, enableAgentTools: false }, { expectedRevision: previousExecutor.revision });
-        const jobs = agent.getJobsSettings();
         const profile = { id: 'knowledge-intake', kind: 'command', version: '1',
             command: fs.realpathSync(process.execPath),
             args: [path.join(root, 'adapters/intake.mjs'), '--config', config.configPath],
@@ -32,7 +35,7 @@ export async function configure({ configPath, codexPath }) {
         agent.configureJobs({ ...jobs.settings,
             profiles: { ...jobs.settings?.profiles, 'knowledge-intake': profile },
             paths: [...new Set([...(jobs.settings?.paths ?? []), 'knowledge.request.json', 'knowledge.receipt.json'])],
-            limits: { maxJobs: 10, maxActive: 1, maxDurationMs: 60000, ...jobs.settings?.limits },
+            limits,
         }, { expectedRevision: jobs.revision });
         const prompts = agent.promptStatus().settings;
         agent.configurePrompts({ knowledge: [...prompts.knowledge.filter(item => item.id !== 'knowledge-collection-contract'),

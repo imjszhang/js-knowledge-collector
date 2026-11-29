@@ -402,3 +402,12 @@ macOS CI 暴露了新的真实启动竞态：HTTP 已经就绪，而 command 的
 采集参数仍 **30 分钟 / native tick 1800 秒 / 报告核对 30 秒**。业务 round 由 8→9，nextDueAt 按原规则推进，无活动批次或业务错误；watcher 在 **23:49:08** 仍由 periodic 完整核对并刷新投影。两个接单 Worker 均已结束，未见其执行/受管作业归属残留；后来的协调进程属于新批次，不应误报为旧进程泄漏。
 
 观察工具边界：系统 Python SQLite 在批次关闭 WAL 后两次只读查询返回 unable to open database file；改用项目绑定 Node 的 `DatabaseSync({readOnly:true})` 成功读取终态及文章，未改数据库或用 immutable 忽略 WAL。此为本次诊断工具现象，不作为 Collector 业务失败或数据丢失结论。
+## 2026-11-30 阶段预算候选验证（未部署）
+
+本轮移除组件中从 managed-job manager 创建时开始计时的工具调用窗口，改用执行、命令和后台收尾各阶段的约束。Collector 仅更新接入配置生成和显式迁移，不修改业务队列、视频转写、Flomo 或调度实现。新配置不保留旧 `maxDurationMs` 模式，历史作业 deadline 与失败证据保留。
+
+候选版本为 js-superagent `0.17.0-alpha.0`、js-longrun `0.2.0-alpha.7`、skill `0.10.0`。目前本节仅记录候选实现及验收范围，不代表发布、安装或线上成功。新部署生成阶段配置；已有部署默认通过公开只读 observer 预览，apply 需要停止服务和明确的配置 revision，仅更新 job settings。
+
+本地源码候选验证：Node 24.22.1 下 `npm test` 172/172（含 8 项新增配置/迁移检查）；独立临时消费者的 `explicit-routing.acceptance.mjs` 1/1，使用新 skill 解析准确 SDK/longrun，公开配置阶段预算、核对只读设置并实际执行固定入队命令。自定义测试 Harness 明确提供本轮 30 秒执行预算；入队只产生 pending 队列，不采集、不发信、不更改 schedule。skill 与 longrun 在 Node 24.22.1 / 最低 Node 22.13.0 的组合检查分别均为 60/60、213/213，无跳过；原锁定开发基线在两版 Node 下分别为 skill 56 通过/4 项显式候选跳过、longrun 211 通过/2 项候选跳过。独立合成项目还用已安装旧 SDK 创建 60 秒配置，再通过新 SDK 的公开 observer/迁移入口完成预览、revision 写入、幂等重跑及拒绝旧写者，两版 Node 均通过；没有读取或变更生产工单。以上为源码候选结果，最终干净归档和发布验证另行记录。
+
+待完成：SDK 完整跨执行器与旧期限迁移回归、最终干净包检查、发布/本机升级，以及用新网页和视频追踪自然批次、正文/转写、Flomo、飞书实际送达。业务周期保持 30 分钟，原生 tick 1800 秒、报告核对 30 秒。历史视频不因升级自动恢复，历史通知不自动补发。
