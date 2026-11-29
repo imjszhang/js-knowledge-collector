@@ -28,7 +28,7 @@ flowchart LR
 
 ## 安装与绑定
 
-当前核验并部署组合：skill `v0.9.0`，js-superagent `0.16.0-alpha.0`，js-longrun `0.2.0-alpha.6`，飞书 SDK `1.76.0`。本机于 2026-11-29 **22:14:19**（北京时间）完成标准升级，通过公开修订接口启用 `routingMode: explicit`，状态 schema 16；Superagent 与 longrun 均 healthy。来源记录在 `.agents/skill-sources.json`，发布、状态比对和验收分别见 [VALIDATION.md](VALIDATION.md)。采集仍为每 30 分钟，原生 tick 1800 秒、独立状态核对 30 秒。升级前的队列、批次、回执、知识与业务配置保持不变；本轮新链接的自然批次及真实外发验收待进行。绑定保存于用户运行目录，不提交到 Git。
+当前核验并部署组合：skill `v0.9.0`，js-superagent `0.16.0-alpha.0`，js-longrun `0.2.0-alpha.6`，飞书 SDK `1.76.0`。本机于 2026-11-29 **22:14:19**（北京时间）完成标准升级，通过公开修订接口启用 `routingMode: explicit`，状态 schema 16；Superagent 与 longrun 均 healthy。来源记录在 `.agents/skill-sources.json`，发布、状态比对和验收分别见 [VALIDATION.md](VALIDATION.md)。采集仍为每 30 分钟，原生 tick 1800 秒、独立状态核对 30 秒。升级前的队列、批次、回执、知识与业务配置保持不变；本轮实网验收部分通过：两条请求均一次路由建单，网页自然批次、入库、Flomo 与批次通知成功；视频尚未入队，原 60 秒受管作业窗口已在首次工具调用前耗尽；网页入队结果通知也存在通用协调 stale，仍需分别修复。详见最新验证记录。绑定保存于用户运行目录，不提交到 Git。
 
 明确请求路由、stale 依赖校验、进程清理和模型执行预算由 SDK 实现；longrun 仅调整公共 peer 兼容，Collector 核心没有改动。Collector 通过公开配置采用，自己的队列、批次与 Flomo 不依赖组件内部实现。正式绑定下 `npm test` **164/164**、`npm run test:routing` **1/1** 通过且无跳过。后者在临时项目调用实际固定入队命令，核对队列 ID、Flomo 默认/显式关闭、消息重放和报告权限；旧 SDK 会明确失败，不静默跳过。它不运行采集、真实模型或外发消息。
 
