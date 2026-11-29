@@ -28,7 +28,7 @@ flowchart LR
 
 ## 安装与绑定
 
-当前推荐组合：skill `v0.8.7`，js-superagent `0.15.0-alpha.23`，js-longrun `0.2.0-alpha.5`，飞书 SDK `1.76.0`。SDK alpha.23 已正式发布并验包，修正压缩项可扩展元数据被封闭白名单误拒的问题；skill 0.8.7 的准确 registry 兼容 CI、正式 tag / Release 及下载回读均已通过。本机当前仍运行 skill `v0.8.6` / SDK `0.15.0-alpha.22`，17:33:35 的标准升级和独立复核已完成；第一条原通知恢复仍失败、未发送，第二条未恢复。alpha.23 的本机采用及通知恢复需分别验收。来源记录在 `.agents/skill-sources.json`，发布与本机采用证据分别见 [VALIDATION.md](VALIDATION.md)。绑定保存于用户运行目录，不提交到 Git。以下为首次部署示例。
+当前核验并部署组合：skill `v0.8.7`，js-superagent `0.15.0-alpha.23`，js-longrun `0.2.0-alpha.5`，飞书 SDK `1.76.0`。SDK alpha.23 修正压缩项可扩展元数据被封闭白名单误拒的问题；正式发布、准确 registry 兼容 CI、tag / Release 下载回读均已通过。本机于 2026-11-29 **18:22:20**（北京时间）完成标准升级，83 项独立只读复核通过；两条原批次通知随后各恢复一次，均由同一机器人身份从飞书平台回读确认，旧失败历史保留。采集仍为每 30 分钟，原生 tick 1800 秒、状态核对 30 秒。网页 Flomo 成功；本次视频已转写入库，但因转写过短未生成摘要、未发送 Flomo，这项业务边界未修改。来源记录在 `.agents/skill-sources.json`，发布、本机采用和通知验收分别见 [VALIDATION.md](VALIDATION.md)。绑定保存于用户运行目录，不提交到 Git。以下为首次部署示例。
 
 ```sh
 npm ci

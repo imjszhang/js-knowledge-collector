@@ -1,5 +1,7 @@
 # 2026-11-28：Superagent / longrun 迁移验收
 
+以下保留各阶段当时的状态；历史段落中的“尚未采用”或“待恢复”不代表当前状态。最终验收见本文末节“alpha.23 本机采用与通知验收”。
+
 以下是本次源码部署的结果；本文后面的插件安装记录属于此前独立验收，缓存插件没有被本次自动替换。
 
 - `npm test`：130 项通过，覆盖有限批次、租约竞争/恢复、多链接事务幂等、入队与采集分离、旧 JSONL 迁移、已有成功记录对照、待复核处置、CLI/MCP 和上游业务路由。
@@ -272,6 +274,8 @@ SDK [v0.15.0-alpha.22](https://github.com/imjszhang/js-superagent/releases/tag/v
 
 后续对照本机 Codex 生成的正式协议 schema 和实际帧，确认压缩项是可扩展 object；alpha.22 的封闭字段白名单误拒了协议允许的元数据。[SDK PR #31](https://github.com/imjszhang/js-superagent/pull/31) 将边界收敛到实际消费的合同：method/type、无 RPC 请求 ID、当前 thread/turn 归属及必要核心字段继续严格校验，未消费的 metadata 不额外套封闭白名单；工具调用、审批和未知执行项仍拒绝。修复只在 SDK，Collector 核心、依赖与 adapter 均不改，也不通过重试业务或放宽安全边界绕开驱动错误。
 
+精确失败帧来自实际运行的 Codex **0.171.0-alpha.13.2**：`item/completed` 的 `params` 包含合法扩展字段 **`contentTokenCount:null`**。alpha.22 虽允许 `contextCompaction` 类型，却把参数字段集合封闭，导致正常完成帧仍被拒绝。旧合成 fixture 未覆盖携带该元数据的 `item/completed`，因此只验证开始事件和最终结果的测试未暴露实际差异。alpha.23 按完整生命周期补充回归，保留所有需要消费的身份与类型检查，不对未消费的可扩展元数据施加额外合同；本机安装的其他 Codex 版本不能代替上述真实运行版本。
+
 干净候选来源 `79301d154f65609d901546469b7920b2a275d019`，SDK tar SHA-256 为 `4b5dc748f1dc464262676763b70f32bbc13d40b8b9676d04a32f181d38ccb5c1`。隔离标准绑定的 skill Node 22.13 **59/59**、Collector Node 24 **164/164**，均无失败、取消或跳过，longrun 的实际 peer 与所选 SDK 为同一安装。[PR CI](https://github.com/imjszhang/js-superagent/actions/runs/46249384888) 的 Node 全量 **1840/1840**，core / SQLite 各 **154/154**，最低 Node 检查 **44/44**，干净包检查通过；不以本机定向测试替代正式 CI。
 
 SDK [v0.15.0-alpha.23](https://github.com/imjszhang/js-superagent/releases/tag/v0.15.0-alpha.23) 正式来源为 `7385b640f7c6bb9d862b5d97b12d3a93b1678a87`，[OIDC 发布 run 46250171842 / attempt 1](https://github.com/imjszhang/js-superagent/actions/runs/46250171842/attempts/1) 成功，正式发布 workflow 同样通过 **1840/1840** 及 core / SQLite 各 **154/154**。构件、registry 和干净安装三阶段均通过，tar SHA-256 与候选一致，npm 签名及 provenance 已核验对应此源码与工作流；`alpha` 指向 alpha.23，`latest` 保持 `0.14.0-alpha.0`。公开 observer 能力通过，缺失项目状态时拒绝且未创建状态。
@@ -279,3 +283,21 @@ SDK [v0.15.0-alpha.23](https://github.com/imjszhang/js-superagent/releases/tag/v
 配套 skill [v0.8.7](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.8.7) 经 [PR #22](https://github.com/imjszhang/js-superagent-skill/pull/22) 合并，正式来源 `b866d4aa43f4fab1b5e0024009398c6fffcc6646`；[准确 registry CI](https://github.com/imjszhang/js-superagent-skill/actions/runs/46251236084) 在 Node 22.13 安装 SDK alpha.23 / longrun alpha.5，实际 **59/59**、无跳过。[main CI](https://github.com/imjszhang/js-superagent-skill/actions/runs/46251357816) 与 [tag CI](https://github.com/imjszhang/js-superagent-skill/actions/runs/46251467114) 均成功。Release 下载回读的归档 SHA-256 为 `f6af09bcc8e0cf375640a7cb17df9ecd0cce5197ec8b4761c271de541b029371`，校验文件与 tag 一致；本项目所含 23 个安装文件与正式来源逐字节及可执行位一致，来源账本同步为 `v0.8.7`。这些发布事实不等于本机已采用。
 
 当前本机仍为 SDK alpha.22 / skill 0.8.6。17:44:17 的独立升级前基线中，第一条原通知为 `failed`、`attempts=2 / generation=3`，第二条为 `failed`、`1 / 1`，均无活跃尝试；完整事件 JSON 指纹已保留。视频文章、任务、外部 archive 行及媒体/转写均与前次维护基线一致。alpha.23 维护和两条原事件恢复将在发布验收后按原授权分开执行；采集继续 30 分钟、tick 1800 秒、核对 30 秒，不重跑采集或 Flomo。
+
+### alpha.23 本机采用与通知验收（当前状态）
+
+2026-11-29（北京时间）本机四阶段维护均成功：**18:20:58.322** 排空、核验退出并完成一致备份；**18:21:26.506** 写入准确发布包及源码安装回执；**18:21:50.913** 按原环境、wrapper 和参数重新注册且保持停止；**18:22:20.751** 恢复原运行意图。安装时间取 `installed.json` 写入时间，其余取阶段回执的 `at`。Collector 来源为 `8e780e08514c6415777cab32c2caddd103454604`，正式 SDK alpha.23、skill 0.8.7 与原 longrun alpha.5 均采用标准绑定，没有原地补丁、初始化新项目或重跑业务。
+
+恢复服务前，runtime、knowledge、jobs、schedule 全部非内部表行与停止后的一致基线逐项相同，原配置及环境不变。**18:22:37.781** 独立只读复核 **83 项通过**：实际组件版本、skill tag/23 文件/可执行位、源码与干净工作区、Node、wrapper、环境和配置均准确；两项公开 health 均 healthy。第一条原失败通知仍为 `attempts=2 / generation=3`，第二条仍为 `1 / 1`，原始事件 JSON 指纹均未改变且无活跃尝试。视频文章、任务、外部 archive 的 prepare/catalog 行、媒体和转写哈希继续一致，所有只读 SQLite 连接均关闭。
+
+业务采集仍为 **30 分钟**，原生 tick **1800 秒**，独立状态核对 **30 秒**。维护及复核未触发 collect、tick、转写、Flomo 或通知恢复；数据不变结论按各检查时点记录，不限制恢复服务后的正常状态更新。证据保存在 `~/.js-superagent-maintenance/collector-compaction-alpha23-20261129/`，独立结果为 `independent-post-upgrade-review.json`。
+
+独立复核通过后，**18:23:12.934** 对第一条原失败报告事件调用 alpha.23 下唯一一次标准人工恢复入口。18:25:21 的独立验证确认原事件 completed，原关联与旧失败历史保留，飞书发送回执恰为 **1 条**、待发送 effect 为 **0**，并以同一 App 的 bot 身份实际读回消息。通知准确描述第一批的历史结果：知乎已入库并推送 Flomo，视频在该批仍等待转写；没有将第二批后来完成的视频结果写回第一批。这次成功不掩盖 alpha.22 下 17:34:50.551 的恢复失败。
+
+第一条送达确认后，**18:26:09.991** 对第二条原失败报告事件调用唯一一次标准人工恢复入口。18:28:59 的独立验证确认原事件 completed，`attempts=2 / generation=3`，原关联及失败历史保留；同样只有 **1 条**飞书发送回执、待发送 effect 为 **0**。同一 bot 已在 **18:28:20** 从平台读回未删除的消息。消息明确说明视频已入库、摘要失败和 Flomo 失败，没有冒称推送成功。平台消息未展开“6 字转写过短”的原因，该原因由此前业务代码路径和持久结果另行证明。
+
+这两次 alpha.23 实网恢复的原生会话分别记录 **179 / 162 帧，均没有再次出现 compaction 事件**。因此实网结果证明原通知可以恢复并送达，不能表述为“再次触发压缩并实网通过”。压缩兼容的直接证明来自此前捕获的真实帧、正式协议对照、隔离生命周期回放及回归测试。
+
+**18:27:34** 的业务只读复核中，knowledge、jobs、schedule 全部非内部表行与本轮停机基线完全一致，涵盖两条任务、文章、批次及 Flomo 回执；外部 archive 的 prepare/catalog、媒体和转写哈希也一致。没有新增批次、业务重放或新增 Flomo 发送记录；这项检查证明持久业务结果未变，不声称监测了任意网络流量。最终两项公开服务 health 均 healthy，同一 watcher / PID 的 `periodic` 核对继续到 **18:28:48**，业务 **30 分钟 / tick 1800 秒 / 核对 30 秒**保持不变。
+
+最终证据位于本轮私有目录的 `independent-notification-acceptance/`：`first-delivery-verification-safe.json`、`second-delivery-verification-safe.json`、`second-lark-readback-safe.json` 和 `business-preservation-safe.json`。所有观察连接已关闭，原消息正文、链接和凭据未提交。两条批次通知经明确人工恢复后成功送达；视频已转写入库但本次 Flomo 未发送、首次接单 `stale` 曾失败后人工恢复，均保留为独立业务边界，不列为本轮已修复事项。
