@@ -411,3 +411,11 @@ macOS CI 暴露了新的真实启动竞态：HTTP 已经就绪，而 command 的
 本地源码候选验证：Node 24.22.1 下 `npm test` 172/172（含 8 项新增配置/迁移检查）；独立临时消费者的 `explicit-routing.acceptance.mjs` 1/1，使用新 skill 解析准确 SDK/longrun，公开配置阶段预算、核对只读设置并实际执行固定入队命令。自定义测试 Harness 明确提供本轮 30 秒执行预算；入队只产生 pending 队列，不采集、不发信、不更改 schedule。skill 与 longrun 在 Node 24.22.1 / 最低 Node 22.13.0 的组合检查分别均为 60/60、213/213，无跳过；原锁定开发基线在两版 Node 下分别为 skill 56 通过/4 项显式候选跳过、longrun 211 通过/2 项候选跳过。独立合成项目还用已安装旧 SDK 创建 60 秒配置，再通过新 SDK 的公开 observer/迁移入口完成预览、revision 写入、幂等重跑及拒绝旧写者，两版 Node 均通过；没有读取或变更生产工单。以上为源码候选结果，最终干净归档和发布验证另行记录。
 
 待完成：SDK 完整跨执行器与旧期限迁移回归、最终干净包检查、发布/本机升级，以及用新网页和视频追踪自然批次、正文/转写、Flomo、飞书实际送达。业务周期保持 30 分钟，原生 tick 1800 秒、报告核对 30 秒。历史视频不因升级自动恢复，历史通知不自动补发。
+
+### 最终候选、完整 CI 与 SDK 合并
+
+SDK 干净候选来源 `e074f0fb6545a57b23976875137e13668940f153`，归档 SHA-256 `54b88df1020a50ef7caab4aeda9221af2c679543821870f5639208959761658f`。与 longrun `90ea5c444b8aa0a3a5b40325ce7c3c6d2d74427c` 的干净归档（SHA-256 `6fd355c27a9371abcc26f2626c52ef525055f897f711e9e8cd9cb6135c6200cf`）安装在同一个临时消费者，逐项校验 SDK 339 个文件、longrun 31 个文件及权限；skill 60/60、longrun 213/213、Collector 172/172 和实际入队命令验收 1/1 全部通过，无跳过。此阶段仍只使用隔离业务状态。
+
+[SDK PR #35](https://github.com/imjszhang/js-superagent/pull/35) 的 [完整 CI 46286765540](https://github.com/imjszhang/js-superagent/actions/runs/46286765540) 通过 **1973/1973 Node、154/154 core、154/154 SQLite**、类型和干净包检查，最低 Node 22.13 合同组 **160/160**，均无失败或跳过。原生目录事件测试原样在 GitHub macOS 环境通过；本机相同测试及未修改基线均观察不到目录事件的限制仍作为历史证据保留，不宣称本机环境已经修复。新增合同明确覆盖模型执行超过 60 秒后首次启动命令仍可用、命令自身期限、后台收尾、预览租期、迟到回调和取消清理。
+
+PR 已合并为 `d93cde3bc749fcaecfc8a5031fe8717985fb42b7`，正式 OIDC [run 46288177760](https://github.com/imjszhang/js-superagent/actions/runs/46288177760) 已触发一次，尚待发布核验。本机仍为上一部署；本节不将 CI 或已触发发布记为部署/实网成功。用户已明确授权最后通过 lark-cli 发送新的网页和视频链接，后续将使用用户身份向 js-collector 私聊发送，按原自然批次追踪，不重放历史请求。
