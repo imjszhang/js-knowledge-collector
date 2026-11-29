@@ -274,7 +274,7 @@ SDK [v0.15.0-alpha.22](https://github.com/imjszhang/js-superagent/releases/tag/v
 
 后续对照本机 Codex 生成的正式协议 schema 和实际帧，确认压缩项是可扩展 object；alpha.22 的封闭字段白名单误拒了协议允许的元数据。[SDK PR #31](https://github.com/imjszhang/js-superagent/pull/31) 将边界收敛到实际消费的合同：method/type、无 RPC 请求 ID、当前 thread/turn 归属及必要核心字段继续严格校验，未消费的 metadata 不额外套封闭白名单；工具调用、审批和未知执行项仍拒绝。修复只在 SDK，Collector 核心、依赖与 adapter 均不改，也不通过重试业务或放宽安全边界绕开驱动错误。
 
-精确失败帧来自实际运行的 Codex **0.171.0-alpha.13.2**：`item/completed` 的 `params` 包含合法扩展字段 **`contentTokenCount:null`**。alpha.22 虽允许 `contextCompaction` 类型，却把参数字段集合封闭，导致正常完成帧仍被拒绝。旧合成 fixture 未覆盖携带该元数据的 `item/completed`，因此只验证开始事件和最终结果的测试未暴露实际差异。alpha.23 按完整生命周期补充回归，保留所有需要消费的身份与类型检查，不对未消费的可扩展元数据施加额外合同；本机安装的其他 Codex 版本不能代替上述真实运行版本。
+精确失败帧来自实际运行的 Codex **0.171.0-alpha.13.2**：`item/completed` 的 `params` 包含合法扩展字段 **`contentTokenCount:null`**。alpha.22 虽允许 `contextCompaction` 类型，却把参数字段集合封闭，导致正常完成帧仍被拒绝。旧合成 fixture 未覆盖携带该元数据的 `item/completed`，因此当时的合成生命周期测试未暴露实际完成帧的差异。alpha.23 按完整生命周期补充回归，保留所有需要消费的身份与类型检查，不对未消费的可扩展元数据施加额外合同；本机安装的其他 Codex 版本不能代替上述真实运行版本。
 
 干净候选来源 `79301d154f65609d901546469b7920b2a275d019`，SDK tar SHA-256 为 `4b5dc748f1dc464262676763b70f32bbc13d40b8b9676d04a32f181d38ccb5c1`。隔离标准绑定的 skill Node 22.13 **59/59**、Collector Node 24 **164/164**，均无失败、取消或跳过，longrun 的实际 peer 与所选 SDK 为同一安装。[PR CI](https://github.com/imjszhang/js-superagent/actions/runs/46249384888) 的 Node 全量 **1840/1840**，core / SQLite 各 **154/154**，最低 Node 检查 **44/44**，干净包检查通过；不以本机定向测试替代正式 CI。
 
