@@ -28,11 +28,11 @@ flowchart LR
 
 ## 安装与绑定
 
-当前核验并部署版本：skill `v0.8.5`，js-superagent `0.15.0-alpha.21`，js-longrun `0.2.0-alpha.5`，飞书 SDK `1.76.0`。来源记录在 `.agents/skill-sources.json`，发布与本机采用证据见 [VALIDATION.md](VALIDATION.md)。绑定保存于用户运行目录，不提交到 Git。以下为首次部署示例。
+当前推荐并已核验发布的组合：skill `v0.8.6`，js-superagent `0.15.0-alpha.22`，js-longrun `0.2.0-alpha.5`，飞书 SDK `1.76.0`。SDK alpha.22 修复 Codex 正常上下文压缩事件被误拒的问题；本机仍运行 skill `v0.8.5` / SDK `0.15.0-alpha.21`，受控升级及原失败批次通知恢复尚待验收。来源记录在 `.agents/skill-sources.json`，发布与本机采用证据分别见 [VALIDATION.md](VALIDATION.md)。绑定保存于用户运行目录，不提交到 Git。以下为首次部署示例。
 
 ```sh
 npm ci
-npm install -g js-superagent@0.15.0-alpha.21 js-longrun@0.2.0-alpha.5 @larksuiteoapi/node-sdk@1.76.0
+npm install -g js-superagent@0.15.0-alpha.22 js-longrun@0.2.0-alpha.5 @larksuiteoapi/node-sdk@1.76.0
 node .agents/skills/js-superagent-skill/scripts/components.mjs --project "$PWD" bind --source global
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" init --workspace auto --driver codex-app-server --codex-path /absolute/compatible/codex
 node .agents/skills/js-superagent-skill/scripts/project-agent.mjs --project "$PWD" upgrade

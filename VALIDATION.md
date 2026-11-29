@@ -219,3 +219,39 @@ skill [v0.8.5](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.
 观察期间业务 round 保持 6，6 份已有报告均为 `ticket_completed`，原 tick 记录、业务 `lastCheckedAt`、`lastBatchId` 和 settlements 数均未变化。这证明自然快核对持续执行且没有提前开启采集批次；不证明新的报告状态变更或新通知已经送达。用户随后已提交新的网页和视频样本，本轮真实链路正在等待自然批次验证，上文 alpha.20 的成功记录保留其原验证范围。
 
 一致备份、阶段回执和独立验收原始记录保存在本机私有维护目录 `~/.js-superagent-maintenance/collector-reconcile-alpha21-20261129/`；其中 `independent-readonly-validation/result.json` 记录上述检查。配置、凭据、运行库及原始私聊数据未提交到 Git。发布和离线候选证据与实际部署证据分别保留。
+
+### 新样本与通知兼容修复（组件已发布，本机升级及通知恢复待验收）
+
+用户在 16:10:12、16:10:43 通过原机器人私聊提交新的网页和视频。网页于 16:11:43.757 新增入队，视频首次接单因三次 `stale` 失败，尚未建工单或入队。相邻原生评估输入的变化来自前一网页工单的恢复版本、执行和报告状态；SDK 的整份协调上下文版本校验拒绝了旧评估结果。该校验与三次上限在 alpha.20 → alpha.21 未改；材料绑定为空、项目事实逐字不变，排除了本轮文档编辑与快速核对重写事实。提交瞬间的完整对照未持久化，不能逐次断言是哪一个执行检查点触发。这个既有接单并发问题没有混入本轮观察器修复。
+
+用户随后明确允许恢复这条视频原请求一次。16:27:24 通过标准组件入口执行唯一一次 `coordination retry`；保留同一来源、原文、关联和三次失败历史。新评估于 16:27:52.253 成功，视频于 16:29:01.052 新增入队。两条任务均未重复命中，飞书入队通知均经同一机器人身份实际回读并匹配 Job ID。这是视频人工恢复后的成功，不是首次接单通过。
+
+原生 tick 于 **16:33:17.486** 自然启动，批次 `80fd4e5b-516c-43ec-a38e-57c65c569515` 只冻结这两个新任务，于 **16:35:46.389** 完成本次 tick。网页于 16:35:44.529 入库，正文 2,811 字符、摘要 591 字符；Flomo 回执为 HTTP 200 / code 0，时间 16:35:46.276。视频在本批进入 `retry_wait/waiting_video`；archive 于 16:35:50.682 准备完成，晚于批次结束，因此留给下一自然批次。
+
+视频下载为 1,002,417 bytes，ffprobe 核验时长 8.433 秒、H264 视频和 AAC 音频。catalog、meta、媒体文件和转写记录的媒体 SHA-256 一致；Whisper 返回中文 1 段、6 字符，prepare text 与 transcript segments 一致。此项证明得到关联正确的转写，不能仅凭元数据保证识别准确或完整，也不等于已入库或推送 Flomo。
+
+第二自然 tick 于 **17:05:47.066–17:05:47.357** 执行，距上一 tick 结束 **1800.677 秒**，业务仍按前轮结束安排后续检查。批次 `d7e37430-1542-4bfa-ba9c-4ed460208ff2` 取回原转写并完成视频入库，正文 328 字符，其中前缀为逐字一致的 6 字转写，其余 322 字符为出处与归档元数据。任务状态 `succeeded` 只证明采集入库完成，不能代替摘要或 Flomo 成功。
+
+这条视频没有推送 Flomo：有效转写少于既有 20 字符摘要门槛，生成摘要前即记录 `SUMMARY_FAILED`／“输入内容过短，无法生成总结”；元数据不参与凑长度。随后空摘要触发 `SUMMARY_MISSING`，结果记录 `FLOMO_SEND_FAILED`／`flomoStatus=failed`，没有摘要 LLM 请求，也没有视频的 Flomo HTTP 请求。这是现有短内容业务边界，不是授权或网络失败；本轮没有降低门槛、重试摘要或重发视频。该样本验证了视频下载、转写和入库，未覆盖视频摘要及 Flomo 成功路径。
+
+首批报告工单的核心生命周期于 **16:36:20.643** 正式 completed，Collector 回执由同一个 watcher 在 **16:36:38.257** 自然更新为 `ticket_completed`，延迟 **17.614 秒**，触发原因明确为 `periodic`。独立公开 observer 读到 `status=completed`，并与核心结束事件交叉核验；没有把早于该时点的 Worker 执行结束当作工单终态，也没有等到下一次 30 分钟采集。
+
+第二报告工单核心 completed 为 **17:06:20.872**，Collector 回执在 **17:06:24.166** 更新，延迟 **3.294 秒**。仍是同一个 watcher 的 `periodic`，settlements 由 1 增至 2。两个真实报告分别证明工单终态可独立快速收尾；服务健康不代表通知送达。
+
+飞书首批通知另行失败：报告协调事件于 16:36:41.116 被归为 `inspection`。原始 App-server 帧证明触发项是当前 thread/turn 的正常 `item/started → contextCompaction`，被旧三项白名单误判为工具调用；不是实际工具调用。该驱动代码在 alpha.20 → alpha.21 未改。此报告事件没有协调动作回执、待发送 effect 或飞书/file 发送回执，正常 local 工单结果回执不算平台送达。当前保留原失败事件，未自动重试通知。
+
+第二批通知于 17:06 同样因 `contextCompaction` 被拒绝，原始帧来自同一协调会话并匹配本轮 turn；该事件同样没有飞书/file 发送回执、待发送 effect 或协调动作回执。17:08 公开服务健康检查仍通过，进一步说明必须分别检查业务结果、派生回执和真实平台发送。
+
+用户已明确将这个独立 SDK 兼容问题纳入本轮。修复位于 [SDK PR #29](https://github.com/imjszhang/js-superagent/pull/29)，`0.15.0-alpha.22` 允许经过 thread/turn、消息形状和无请求 ID 校验的正常压缩生命周期，仍拒绝工具、审批和未知执行项，并区分拒绝原因。Collector 不实现驱动补丁，longrun 保持 `0.2.0-alpha.5`；配套 skill `0.8.6` 只增加准确版本兼容。
+
+干净候选来源 `d5a735209c41c5dd9678a1e0bc5bf45db94b500d`，SDK archive SHA-256 为 `4078e73d75c542376d5f0379e5a84e2cc54ab6df330b27705151ab01c92b7a80`。标准绑定的 skill Node 22.13 组合 **59/59**、Collector Node 24 组合 **164/164**，均无跳过，longrun 实际解析同一个候选 SDK。新增压缩回归在 Node 22.13 为 **12/12**；SDK 扩展定向 **52/52**，core / SQLite 各 **154/154**，干净包检查通过。本机 SDK 全量原始结果为 **1838 项、1818 通过、9 失败、11 超时取消**；14 个失败文件保持原期限串行复测 **104 项、101 通过、3 失败**，只剩本机既有原生文件事件测试。以上是候选验证，正式发布另按下述记录核验；本机尚未采用 alpha.22。
+
+本轮真实证据保存在上述私有维护目录的 `new-input-acceptance/`，其中 `business-acceptance-summary.json` 和 `two-batch-sdk-watch-result.json` 汇总独立观察。自然采集与原视频请求的一次人工恢复分别记录；视频 Flomo 未发送是已确认的本次结果，兼容版本已正式发布；本机采用及原批次通知恢复继续跟踪，不将组件发布计为平台送达。
+
+### contextCompaction 兼容版本正式发布
+
+SDK [v0.15.0-alpha.22](https://github.com/imjszhang/js-superagent/releases/tag/v0.15.0-alpha.22) 来源为 `98a40f2b8dffc15ba86fb2e3a103e879ab323489`；[PR #29 CI](https://github.com/imjszhang/js-superagent/actions/runs/46244855754) 和 [OIDC 发布 run 46245594286 / attempt 1](https://github.com/imjszhang/js-superagent/actions/runs/46245594286/attempts/1) 均成功。发布构件、registry 准确版本和干净安装逐层核验，npm 签名及 provenance 验证通过，来源与发布工作流一致；registry 包 SHA-256 为 `4078e73d75c542376d5f0379e5a84e2cc54ab6df330b27705151ab01c92b7a80`，与上述候选包相同。干净安装的公开 observer 能力通过，缺少项目状态时拒绝且未创建状态。longrun 继续使用已发布的 `0.2.0-alpha.5`。
+
+配套 skill [v0.8.6](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.8.6) 经 [PR #21](https://github.com/imjszhang/js-superagent-skill/pull/21) 合并，来源 `011463a178ff663d909fb402c8263dde990525b6`，annotated tag 对象 `74161aa1a254f8efa88b66cb1ae432fa3022bc10`。[main CI](https://github.com/imjszhang/js-superagent-skill/actions/runs/46247004417) 与 [tag CI](https://github.com/imjszhang/js-superagent-skill/actions/runs/46247127243) 均成功，准确 registry SDK alpha.22 / longrun alpha.5 组合 **59/59**，无跳过。Release 下载回读校验包及校验文件，归档 SHA-256 为 `62ea9cbed02a2766b474854740a8e9a6cd00d4e367dfcacb2301d412dc08e7ee`；本项目所含 23 个安装文件与该 tag 的内容、可执行位逐项一致，来源账本同步到此 tag。
+
+本次 Collector 配套提交仅更新上游 skill 安装副本、来源账本和文档，不修改核心、依赖或 adapter。上述候选的 **164/164** 结果保持其验证范围，文档更新不重复触发真实采集。发布验收完成后，本机仍为 SDK alpha.21 / skill 0.8.5；下一步按标准停机、一致备份、重绑和原参数恢复流程采用正式版本，保持业务 30 分钟、原生 tick 1800 秒及状态核对 30 秒。两条原失败报告事件继续保留；升级、恢复原通知与平台实际送达各自验收，不重跑采集或 Flomo。
