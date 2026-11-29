@@ -190,3 +190,16 @@ Collector 的核心 CLI、MCP、队列、有限批次、入库、Flomo 和视频
 本项目真实 `startProjectWatcher` 合同测试屏蔽全部文件事件：首条报告保持 running 时后条完成仍能收尾，首条失败也能收尾；`runBatch` 调用为零且 30 分钟设置不变。正常快速核对仅读活跃回执，历史缺漏仅在启动、原业务 tick 和显式 collect 补发现。50 条分页、协作式 2 秒预算在完整操作之间让出，不是取消在途写入的硬超时；单项故障不饿死后续回执。缺失身份保留原状态，明确绑定变化才记 `ticket_changed`，未知提交不重发。
 
 `ticket_completed` 证明报告工单完成，不代替飞书平台送达证明。空闲无写仅指不初始化写运行时、不改 SDK 业务状态；正常心跳、诊断及 SQLite WAL/SHM 协调另计。本机文件事件故障本身没有被修复，30 秒周期核对提供静默漏事件的纠偏路径。实际同步时延还包括排队和执行耗时。
+
+SDK 正式发布工作流首轮准备检查为 1825/1826，既有 `jobs.test.mjs` 的已完成子进程身份留存断言失败；该测试及其实现本轮未改。相同合并提交的 [main CI](https://github.com/imjszhang/js-superagent/actions/runs/46236670363) 完整通过，本机原用例文件定向复测 19/19。首轮 npm publish job 为 skipped，准确 registry 版本当时为 404；据此仅重跑失败的准备工作流，不绕过检查、不重复发送不确定的发布请求。后续最终结论以成功发布与独立验包记录为准。
+
+
+### 组件发布与最终组合
+
+SDK `0.15.0-alpha.21` 的 [OIDC 工作流](https://github.com/imjszhang/js-superagent/actions/runs/46236724997) 第二次准备及发布成功，来源 `e4b56c9750e70578fe67762d307e8c79e85c13ad`。本地候选、工作流归档与 registry 包逐字节一致，SHA-256 为 `6176d4760b9ef2e7099736ec52d6141dfe90322c79f447eacf7df4033e314676`。npm 签名 audit 的 invalid/missing 均为空；已经密码学验证的 SLSA 内容与 source、main、publish.yml、同 run/attempt 2 一致。干净 registry 安装、公开 observer v1、缺状态拒绝和 CLI 无初始化检查通过。`alpha` 指向 alpha.21，历史 `latest` 保持 alpha.0；固定标签和 [Release](https://github.com/imjszhang/js-superagent/releases/tag/v0.15.0-alpha.21) 保留工作流原始归档与 manifest。此处只证明正式发布和包兼容，不证明本机已经采用。
+
+
+longrun `0.2.0-alpha.5` 经 [PR #6](https://github.com/imjszhang/js-longrun/pull/6) 的 macOS/Ubuntu × Node 22.13/24 四项 CI 验证，通过 [OIDC 工作流](https://github.com/imjszhang/js-longrun/actions/runs/46238989946) 首次发布成功，来源 `0a7a8d7a2c9a3a71b1001179c5077242797c7571`。最终本地、工作流和 registry 包一致，SHA-256 为 `e87cb2f9c2ead6df0c5f581c4506b4619d9fabd865c298aba351fe70e7cc7f7a`。独立签名及来源证明通过；干净安装确实复用同一个正式 SDK alpha.21，公开 reconciliation/partial v1 能力和缺状态拒绝通过。`alpha` 指向 alpha.5，历史 `latest` 保持 `0.1.0-alpha.2`；[固定 Release](https://github.com/imjszhang/js-longrun/releases/tag/v0.2.0-alpha.5) 保存原始归档及 manifest。
+
+
+skill [v0.8.5](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.8.5) 经 [PR #20](https://github.com/imjszhang/js-superagent-skill/pull/20) 发布，固定来源 `1778df354072fe83a43b42047422d155bb7dc105`；PR、main、tag CI 均通过，正式 registry 的 SDK alpha.21 + longrun alpha.5 组合 **59/59**，零跳过。Annotated tag、安装归档、SHA256SUMS 下载回验及 23 个安装源文件/模式全部一致。安装归档 SHA-256 为 `51616d848e2a2b89e3c1eed2ca2f6f63560419a5c75b65cc6a4b6468861e6e9c`。Collector 随仓库保存的 skill 副本与该发布内容一致，使用原有标准绑定入口；本机采用仍须单独执行并验证。
