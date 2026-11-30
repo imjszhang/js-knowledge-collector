@@ -1,8 +1,8 @@
 {
   "js-superagent-skill": {
     "repository": "https://github.com/imjszhang/js-superagent-skill",
-    "ref": "v0.11.0",
-    "commit": "f2c546cd08c6b2631436e42bf5dfb60479d02a9e",
+    "ref": "v0.11.1",
+    "commit": "b0e6e051556264c528178b6277f10b5e47ebccb3",
     "sourcePath": "skills/js-superagent-skill",
     "installedPath": ".agents/skills/js-superagent-skill"
   }
