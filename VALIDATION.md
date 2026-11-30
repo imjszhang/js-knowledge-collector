@@ -597,3 +597,17 @@ skill [PR #29](https://github.com/imjszhang/js-superagent-skill/pull/29) 合并�
 skill 发布说明 [PR #30](https://github.com/imjszhang/js-superagent-skill/pull/30) 已经 CI 通过并合并为 `b7ca155f70270eb899f0cefec8eb9504fae477d5`，后续 main CI **46360723093** 成功，原发布 tag 和附件不变。SDK 发布说明 [PR #40](https://github.com/imjszhang/js-superagent/pull/40) 的完整 CI **46360700713** 两项成功后，于 **13:50:03** 合并为 `9d1957fd7962287b7443ea1e27f1dac80809440d`；仅改五份文档，原发布 tag 仍指向 `86f4e0492419c0036a0f2ed54512e2d73ffee0ba`，不替换正式包或当前部署。该文档合并后的 main CI 是另一次后续运行，不冒充已完成的 PR／发布源 CI。
 
 已请用户在补丁部署后另发一条新网页链接，针对首次入队结果通知进行验收；此前样本不重放。最后一次只读采样 **13:48:54.076** 未发现部署后的新 operator 事件，真实验收保持 `pending-user-input`。额外观察器运行约 4 分 33 秒后已停止并核实进程退出，没有遗留轮询；证据为本轮维护目录的 `live-input-observation/observer-cleanup.json`。收到新输入后再继续原渠道实测。
+
+### alpha.1 新输入：接单输出合同阻断，尚未进入结果通知验收
+
+用户随后于 **14:09** 发送一条新的微信公众号链接，lark-cli 只读回查确认真实用户、原私聊、准确消息和未删除状态。SDK 于 **14:09:09.854** 保存原 operator 事件，外层协调 attempt=1；**14:10:33.138** 终止为 failed，phase=route、failureKind=inspection、code=`coordination_output`，错误为 **`Defer cannot carry an action`**。没有创建工单、Collector request 或 job；本轮没有正文采集、入库、Flomo 发送或批次报告，不能等待自然批次来补上尚未入队的请求。
+
+原生轨迹确认同一协调尝试中共有 **3 次正常 completed 的模型调用**：首次加两次格式纠错，三次均无原生执行错误。每次都选择 `kind=defer`，同时填写原 `triggerId`，其余 `ticketId/title/read` 均为 null。v1 合同要求 defer 的 triggerId 也为 null，所以拒绝符合当前校验；外层 attempts=1 不等于没有纠错。这不是 App-server 启动超时、执行预算耗尽或结果通知 stale，也不是 Collector 队列失败。
+
+检查实际发送的三份 prompt 确认，项目中“用户在已配置的收藏入口发送链接可按收藏意图处理”的说明完整存在。SDK 路由提示却无条件要求使用原 triggerId，没有明确 defer 分支应为空；两次纠错仅重复含糊的错误文本，没有点名 triggerId。schema 限制字段类型但未表达分支组合规则。模型对裸链接选择 defer 是意图判断；真正阻断的是它未按该分支的字段合同返回。该逻辑在 alpha.1 前已存在，本次结果清理补丁未修改它。
+
+针对准确安装包的纯函数隔离复现得到相同结果：连续三次非法 defer 后抛 `coordination_output`；首次非法、第二次把 triggerId 改为 null 时，合法 defer 被接受。复现只用合成输入，没有初始化 runtime、调用模型、写生产状态或执行宿主业务。它证明字段合同和纠错次数，不证明完整协调随后一定会接单。
+
+原固定故障通知已为 sent，并经 lark-cli 用户身份回读正确机器人和私聊的唯一消息，内容 SHA-256 与原 Outbox 相同；通知明确表示本次协调未完成、请求和已保存记录保留，没有误报入队。平台回读不证明用户已读。私有证据在本轮维护目录的 `live-acceptance-20261130T0609/`，包括原事件、来源与失败通知回读、`defer-contract-reproduction.json`；原消息、提示、身份和正文不提交仓库。
+
+已向用户提出是否将这处接单合同修复及随后一次原消息恢复纳入范围。待确认前仅诊断与记录，没有修改 SDK、重启服务、人工 retry、重放链接或补发通知；采集配置仍为 **30 分钟 / 1800 秒 / 30 秒**。修复应统一 SDK 通用分支提示、字段反馈与有界纠错，保留严格校验和合法 defer 的原阶段转换；不得通过强制接单或让 Collector 读取组件私有状态兜底。入口来源事实与裸链接直接接单稳定性是另一个边界，不与本次字段阻断混为一谈。结果通知 stale 补丁的新输入实测目前是 **被前置接单失败阻断，尚未触达**。
