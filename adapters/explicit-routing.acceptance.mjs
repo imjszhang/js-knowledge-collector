@@ -29,7 +29,8 @@ test('explicit routing reaches the trusted queue command once per message and ne
     fs.writeFileSync(path.join(root, 'README.md'), 'Synthetic isolated collection consumer.\n');
     const previous = {};
     for (const [key, value] of Object.entries({ JS_SUPERAGENT_HOME: path.join(base, 'state'),
-        JS_SUPERAGENT_MACHINE_DIRECTORY: path.join(base, 'machine') })) {
+        JS_SUPERAGENT_MACHINE_DIRECTORY: path.join(base, 'machine'),
+        COLLECTOR_ACCEPTANCE_FEISHU_SECRET: 'synthetic-acceptance-secret' })) {
         previous[key] = process.env[key]; process.env[key] = value;
     }
     let runtime;
@@ -48,13 +49,30 @@ test('explicit routing reaches the trusted queue command once per message and ne
         ['Save https://example.com/first', { requestId: 'first', items: [{ url: 'https://example.com/first' }] }],
         ['Save https://example.com/second', { requestId: 'second', items: [{ url: 'https://example.com/second', flomo: false }] }],
     ]);
-    const receipts = [], workerInputs = [], calls = { route: 0, assess: 0, legacy: 0 };
+    const receipts = [], workerInputs = [], workEvents = [], sent = [], calls = { route: 0, assess: 0 };
+    const messageAPI = {
+        list: async () => ({ code: 0, data: { items: [], has_more: false } }),
+        get: async request => ({ code: 0, data: { items: [{ message_id: request.path.message_id, chat_id: 'oc_synthetic' }] } }),
+        reply: async request => { sent.push(request); return { code: 0, data: { message_id: `om_synthetic_${sent.length}`, chat_id: 'oc_synthetic' } }; },
+        create: async request => { sent.push(request); return { code: 0, data: { message_id: `om_synthetic_${sent.length}`, chat_id: 'oc_synthetic' } }; },
+    };
+    const feishuSDK = { Client: class { constructor() { this.im = { message: messageAPI }; } },
+        EventDispatcher: class { register() { return this; } }, WSClient: class { async start() {} close() {} } };
     const registry = sdk.createHarnessRegistry({ adapters: [{ id: 'collector-contract', version: '1',
         roles: ['worker', 'coordinator'], validate: value => value,
-        createAssessor: () => ({ explicitRoutingVersion: 1,
+        createAssessor: () => ({ explicitRoutingVersion: 1, workEventContextVersion: 1,
             async routeExplicit(input) { calls.route++; return route(input); },
             async assess() { calls.assess++; assert.fail('Explicit intake must not require another candidate assessment'); },
-            async handleEvent() { calls.legacy++; return { summary: 'No extra work.', actions: [] }; },
+            async handleEvent(input) {
+                assert.equal(input.event.kind, 'result');
+                assert.deepEqual(input.contextContract, { kind: 'work-event', version: 1 });
+                assert.deepEqual(input.context.tickets.map(ticket => ticket.id), [input.event.ticketId]);
+                assert.deepEqual(input.context.recentEvents, []);
+                assert.equal(input.context.operatorNotification.required, true);
+                workEvents.push(input.event);
+                return { summary: 'The original links were queued for the scheduled batch.',
+                    actions: [{ kind: 'notify', ticketId: input.event.ticketId, text: input.event.text }] };
+            },
         }),
         createDriver: () => ({ reportVersion: 2, async run(input) {
             workerInputs.push(input.ticket.text);
@@ -74,7 +92,10 @@ test('explicit routing reaches the trusted queue command once per message and ne
             return { version: 2, state: 'ready', summary: `Queued ${receipt.data.enqueued}; waiting for the next scheduled batch.` };
         } }),
     }] });
-    runtime = sdk.createProjectAgent({ projectRoot: root, workspace: 'copy', harnessRegistry: registry }).init();
+    runtime = sdk.createProjectAgent({ projectRoot: root, workspace: 'copy', harnessRegistry: registry, feishuSDK }).init();
+    runtime.configure({ feishu: { appId: 'cli_synthetic', appSecretEnv: 'COLLECTOR_ACCEPTANCE_FEISHU_SECRET',
+        botOpenId: 'ou_synthetic_bot', tenantKey: 'synthetic-tenant',
+        chats: [{ chatId: 'oc_synthetic_group', type: 'group', mode: 'mentions' }], operator: { openId: 'ou_synthetic_operator' } } });
     runtime.configureExecutor({ driver: 'collector-contract', timeoutMs: 30000 }, { expectedRevision: 0 });
     runtime.configureJobs({ paths: [REQUEST_FILE, RECEIPT_FILE], limits: intakeJobLimits(), profiles: {
         'knowledge-intake': { id: 'knowledge-intake', kind: 'command', version: '1', command: process.execPath,
@@ -94,6 +115,21 @@ test('explicit routing reaches the trusted queue command once per message and ne
     for (const [index, text] of [...requests.keys()].entries()) runtime.coordinate({ id: `synthetic-message-${index}`, text });
     for (let turn = 0; turn < 8 && receipts.length < 2; turn++) await runtime.runNext();
     assert.equal(receipts.length, 2, JSON.stringify(runtime.list().map(ticket => ({ id: ticket.id, status: ticket.status, reports: ticket.reports }))));
+    for (let turn = 0; turn < 8 && workEvents.length < 2; turn++) await runtime.runNext();
+    assert.equal(workEvents.length, 2, JSON.stringify(runtime.coordinationStatus().events));
+    assert.equal(new Set(workEvents.map(event => event.ticketId)).size, 2);
+    for (const input of workEvents) {
+        const event = runtime.coordinationStatus().events.find(event => event.id === input.id);
+        assert.equal(event.status, 'completed', JSON.stringify(event));
+        assert.deepEqual(event.contextContract, { kind: 'work-event', version: 1 });
+        assert.equal(event.attempts, 1);
+        assert.equal(event.receipts.filter(receipt => receipt.kind === 'notify').length, 1);
+    }
+    await runtime.flushNotifications();
+    const notices = runtime.notifications().filter(message => message.channel.source === 'feishu');
+    assert.equal(notices.length, 2);
+    assert.ok(notices.every(message => message.status === 'sent'));
+    assert.equal(sent.length, 2, 'Each completed work event reaches the synthetic channel once');
     assert.equal(calls.route, 2); assert.equal(calls.assess, 0);
     assert.equal(runtime.list().length, 2);
     const ids = receipts.flatMap(receipt => receipt.data.jobs.map(row => row.job.id));
@@ -102,6 +138,9 @@ test('explicit routing reaches the trusted queue command once per message and ne
     for (const [index, text] of [...requests.keys()].entries()) runtime.coordinate({ id: `synthetic-message-${index}`, text });
     await runtime.runNext(); assert.equal(runtime.list().length, 2); assert.equal(receipts.length, 2);
     assert.equal(calls.route, 2, 'Replayed original messages cannot create another work item');
+    await runtime.flushNotifications();
+    assert.equal(workEvents.length, 2, 'Replayed messages cannot repeat result coordination');
+    assert.equal(sent.length, 2, 'Replayed messages cannot duplicate result notifications');
     const store = await new JobStore(config.jobsDbPath).connect();
     try {
         assert.equal((await store.queueStatus()).counts.pending, 2);
@@ -119,4 +158,5 @@ test('explicit routing reaches the trusted queue command once per message and ne
     assert.equal(receipts.length, 2);
     assert.deepEqual(readSchedule(config), initialSchedule);
     assert.equal(workerInputs.filter(text => requests.has(text)).length, 2);
+    assert.equal(workEvents.length, 2, 'A report with operator notifications disabled does not acquire a coordination obligation');
 });

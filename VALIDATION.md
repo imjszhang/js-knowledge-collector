@@ -453,3 +453,75 @@ Collector 三个业务数据库、配置、`nextDueAt`、冻结资料、归档�
 用户明确要求由 lark-cli 最后直接发链接测试。发送前的 `--dry-run` 以用户身份调用，返回 `missing_scope: im:message.send_as_user`；没有发送任何测试消息。已发起仅此权限的增量 OAuth，仍待用户完成。机器人身份发送给自身不等价于原操作者输入，因此没有用这种方式替代验收。
 
 已只读确认待测网页与视频均为新目标，并准备原消息→明确路由→工单→真实入队回执→自然批次→字幕／ASR→入库→Flomo API 回执→飞书平台读回的观察工具。授权完成后才执行发送并记录实际结果；截至本节，不能宣称新视频已经转写、入库、推送 Flomo 或收到飞书批次通知。前轮通用结果通知 stale 的边界仍保留，不因预算修复或部署健康改记为已解决。
+
+## 2026-11-30：用户新输入、结果通知 stale 调查与实施计划
+
+用户随后选择本人向机器人私聊发送链接，已发送新网页与视频；该选择替代此前等待 CLI 用户发送 OAuth 的验收方式。没有以 bot 自发消息代替操作者输入，也没有重放历史请求。
+
+- 网页于 **08:50:24** 成功进入 Collector 队列；对应结果协调于 **08:51:49、08:52:31** 两次 stale，第三次于 **08:52:50** completed，原入队通知实际送达。
+- 视频于 **08:51:57** 成功进入 Collector 队列；结果协调首次于 **08:53:14** completed，原入队通知实际送达。
+- lark-cli 以用户身份回读了准确的两条平台消息，均未删除，消息分别声明已入队、等待下批并启用 Flomo。平台消息存在不等于用户已读，也不等于业务已处理或 Flomo 已推送。
+- **09:06:16** 的只读快照中，两项均为 pending/queued、attempts=0、flomo_status=pending，尚未关联新批次。配置仍为采集 30 分钟，报告核对与业务采集独立。这是该观察时点的事实，不推断之后的执行结果。
+- 网页结果记录虽为 completed，仍残留 failureKind=stale 和旧 error；两次失败历史保留。缺少提交时结构化资源差异，不能逐次证明由哪一个字段引起。
+
+在已发布 SDK 同版源码的隔离项目中，结果事件处理期间插入一条无关 progress，即可复现第一次 stale、第二次 completed 且旧错误残留；没有真实模型、飞书或业务外发。现有 `w2-coordination`、`w2-coordination-runtime`、`w8-w11-coordination`、`material-result-notification`、`material-coordination` 五组测试合计 **43/43** 通过。现有通过保护原来的权限、事务、读取和材料边界，并不能证明本问题已修复。
+
+代码审查确认工作结果路径仍校验宽上下文，材料签名与共享会话也需一起收窄；成功分支、错误归档、分类及 UI 展示需要统一。原型采用定向结果接力及具体动作核验，但没有与 SDK 完全等价的材料权限模型，不能据此删除现有保护。
+
+本轮 [实施计划](COORDINATION_RESULT_STALE_PLAN.md) 已形成，覆盖事件投影/会话/依赖、权限和 Outbox、结构化诊断、schema 迁移、组件测试与正式采用。本次只更新计划和核验记录，未修改组件运行代码、升级服务、手动触发采集或恢复旧失败。此前在途业务验收继续与该修复分开记录。
+
+### 现网旧版本：首个自然批次与视频准备
+
+**09:16:30.642–09:19:36.579**，原生服务自然开启并完成一批，冻结上述两个新任务，结果为成功 1、等待 1、失败 0。网页 attempt=1，入库正文 3,629 字符、摘要 744 字符；Flomo 于 **09:19:36.517** 返回 HTTP 200 / code 0，持久状态为 sent。
+
+视频在首批结束时仍是 `retry_wait/waiting_video`，没有被当成失败或成功推送。archive 原准备任务随后于 **09:19:43.288** 成功，Whisper 中文转写 3 段、22 字符，attempt=1；等待后续自然批次导入。转写存在不等于摘要、入库或 Flomo 成功，内容门槛仍按既有规则检查。
+
+首批报告工单于 **09:20:06.019** completed，准确关联本批 hostReference；飞书已有唯一平台发送回执，并通过 lark-cli 实际回读未删除消息，内容为网页已入库并推送 Flomo、视频仍在等待。这是本批结束时的快照，不与稍后准备完成矛盾。平台回读不证明用户已读。
+
+以上均发生在仍部署 `0.17.0-alpha.0` 时，属于此前业务验收，不计作本轮结果上下文修复验收。全程保持 30 分钟 / 1800 秒 / 30 秒，未手动采集、重放或补发。新的修复分支、组件回归、发布与采用另行记录。
+
+### 现网旧版本：视频自然导入与第二批通知完成
+
+第二个自然批次于 **09:49:37.306–09:51:29.726** 处理唯一视频任务，成功 1、等待 0、失败 0；开始时间距前批结束 **1800.727 秒**。原 archive prepare 仍为 attempt=1，没有重新转写。独立只读比对确认入库正文 344 字符完整包含原 22 字符转写，摘要 424 字符；Flomo 于 **09:51:29.720** 返回 HTTP 200 / code 0，持久状态 sent。
+
+报告 Worker 于 **09:51:59.422** completed，独立报告核对已推进为 `ticket_completed`。结果协调于 **09:52:20.048** stale 一次，第二次于 **09:52:41.983** completed，存在唯一飞书发送回执；**09:54** 通过 lark-cli 用户身份实际回读正确机器人、私聊和未删除的原消息，明确报告视频转写、正文、摘要及 Flomo 成功。首批通知结果协调也曾于 **09:20:24.804** stale 一次，第二次 **09:20:57.526** completed；两项旧成功记录残留的当前错误问题仍存在，未手改历史。
+
+两条原样本的完整业务链路因此通过，通知存在旧机制的自动重评；这两种事实分开记录。原采集频率保持，未执行任何人工 retry、collect、tick 或补发。它们均在本轮 SDK 修复部署前完成，不能替代新版本的新输入验收。私有证据保留原事件、批次、Flomo 接收时间、内容哈希和平台消息关联。
+
+## 2026-11-30 结果上下文与状态诊断修复：实现和最终包验证
+
+SDK [PR #37](https://github.com/imjszhang/js-superagent/pull/37) 已合并为 `bc1fe2b3382ad3e7c72624d0c82b453c1bb3d490`，与最终候选 `522a46fc74f237f70dec971dae17ee4eb5624cfa` 树一致。[最终 PR CI](https://github.com/imjszhang/js-superagent/actions/runs/46337436062) 通过 **2022/2022 Node、154/154 core、154/154 SQLite、208/208 最低 Node 22.13 合同测试**，无失败或跳过；类型、包边界、上游核心与干净包检查通过。第一次 CI 的 future-schema fixture 仍把已支持的 18 当未来版本，修正为 19 后通过。原生目录事件测试在 CI 原样通过，本机同三项仍收不到原生事件的已知限制未被隐藏或更改断言。
+
+工作结果路径使用 version-1 合同，只提供原事件、目标工单及必要宿主事实；实际初始信息与扩读逐项校验，模型会话按事件和尝试隔离。提交继续在一个事务中校验 owner、权限、材料和动作并写 Outbox。普通暂停／停机中断保留原截止与次数，真实撤权优先终止；旧 owner 不写入新尝试。成功清当前错误、保留有界诊断历史；旧成功记录只读展示，不改写旧原始行。状态 schema 18 形成旧写者屏障，历史失败不自动重放。
+
+最终诊断归档：SDK SHA-256 `2607187f6bd1da7969825c9a65ae47a1f19c66a0ed2ebdc762955fb2fa8af376`；longrun SHA-256 `b1907ea874fde805a0307066f9e53f203493f5ef849c30c0d495fc87cb092281`。来源分别为上述 SDK 候选、longrun `10dd675`，skill 最终候选 `241be354b6cafef8689a894ca21c0d33dcdb43d6`。独立消费者安装后及测试后均逐字节核验 SDK 343、longrun 31 个文件与模式，唯一 SDK peer 一致。完整 skill 套件 **60/60**、longrun **213/213** 分别在 Node 24.22.1 和 22.13.0 通过；Collector **172/172**、路由与结果通知验收 **1/1** 通过，均无跳过。
+
+Collector 本轮仅更新验收测试、文档和后续正式 skill 安装副本；队列、视频、Flomo 与调度实现不改。验收 Harness 明确声明新工作事件能力，使用隔离临时状态和模拟飞书接口，证明两条请求各产生一次真实本地入队、两条结果首次协调成功并各通知一次，重放不重复，且没有开启采集批次。该测试不是实际用户、原生模型或飞书送达证据。完整 skill 消费者测试补齐公开 trial 目录合同，CI 同步覆盖完整准确安装组合；没有改变组件运行时来迎合旧断言。
+
+SDK [受信发布 run 46338752801](https://github.com/imjszhang/js-superagent/actions/runs/46338752801) 已仅触发一次，来源为准确合并提交；本节记录时仍在准备阶段。正式注册表、签名／来源证明、GitHub Release、本机采用及新输入实测另行记录，不能由上述隔离通过推断。采集配置保持 **30 分钟 / 1800 秒 / 30 秒**。
+
+### 三组件正式发布与采用前核验
+
+SDK [0.18.0-alpha.0](https://github.com/imjszhang/js-superagent/releases/tag/v0.18.0-alpha.0) 已由上述唯一受信 run 发布，来源 `bc1fe2b3382ad3e7c72624d0c82b453c1bb3d490`；[main CI 46338708458](https://github.com/imjszhang/js-superagent/actions/runs/46338708458) 通过。longrun [PR #11](https://github.com/imjszhang/js-longrun/pull/11) 合并为 `1f8a7feabb88d29edf323fa6682fab0ba3452703`，由唯一 [受信 run 46340559209](https://github.com/imjszhang/js-longrun/actions/runs/46340559209) 发布 [0.2.0-alpha.8](https://github.com/imjszhang/js-longrun/releases/tag/v0.2.0-alpha.8)；main/tag CI 均通过，macOS/Linux × Node 22/24 各通过 213 项。longrun 只更新 peer、包信息和集成验证，没有修改运行源码。
+
+两个 npm 包的原 workflow artifact、registry 归档、签名、签名来源证明、准确 peer 的干净消费者和 GitHub Release 原始资产均独立核验通过，归档与上述最终候选逐字节相同；SDK 和 longrun 的历史 `latest` 分别保持 `0.14.0-alpha.0`、`0.1.0-alpha.2`，新版本进入 `alpha`。SDK manifest SHA-256 为 `242ff2af0947ee9d2c9428676a6717ed71bfd5d5c35ec67c0d5b77dc79e21dc7`，longrun manifest 为 `8c9c1a8e5a33092a0d1ec9a2acd51e1703b43e72dc187d64f4b0ad1836325e2d`。首次 registry 查询发生在原发布 job 尚未完成时返回 404，等待原 run 完成后验证通过，没有重新发布。
+
+skill [PR #27](https://github.com/imjszhang/js-superagent-skill/pull/27) 合并为 `f2c546cd08c6b2631436e42bf5dfb60479d02a9e`，与最终候选树一致；[main CI 46341284443](https://github.com/imjszhang/js-superagent-skill/actions/runs/46341284443) 和 [tag CI 46341401248](https://github.com/imjszhang/js-superagent-skill/actions/runs/46341401248) 均通过。正式 [v0.11.0](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.11.0) 的 annotated tag、来源、24 个技能文件、权限、归档及 SHA256SUMS 已核验；归档 SHA-256 `82bc4055c3567ae4c76a292504b54bb4ffa395ed441f956c2e46938b06bcfdcf`。CI 对已发布准确组件运行完整 60/60 套件；旧开发基线的 56 通过、4 个显式可选跳过另记，不与新组合混合。
+
+发布核验完成不代表本机已升级。停服前独立复核发现维护脚本原检查会遗漏活动协调者，并可能接受陈旧 idle 心跳；正在补齐新鲜健康状态、公开 owner 证据及停止 longrun 后的再次检查。此时生产尚未变更，业务仍由旧组合自然运行；不把这项维护工具修正混入 Collector 或组件运行源码。
+
+### 本机采用：schema 18 与历史状态保留
+
+**10:35–10:38（北京时间）**，本机完成标准停服升级。共享组件仍只有本项目一个登记使用者；实际进程盘点为原 SDK 包装、技能包装和 longrun 三个进程。维护工具已补齐两次新鲜健康与 owner 检查，9/9 隔离测试通过；只允许空闲 service loop 存活，其他活动或未知 owner 阻断。该检查是两个时点的证据，不宣称能原子阻止最后瞬间的新输入。停止 longrun 后再次确认无协调/Worker/外部准备工作，停止 SDK 并确认真实进程和持久 owner 退出，完成 SDK 公共一致备份及三个业务库、机器状态和文件备份，然后卸载服务注册。
+
+覆盖全局包前再次确认无剩余服务注册或受影响进程。安装准确 registry 组合且禁用安装脚本；SDK **343/343**、longrun **31/31** 文件与发布归档的字节、权限和文件集合完全一致，skill **24** 个文件由准确 tag 安装并核验。迁移前维护工具的 CJS `require.resolve` 无法解析 SDK 的 import-only export，检查按预期停止，尚未重绑或迁移。改用准确 Node 的 ESM public resolver 后，4/4 隔离用例和真实只读 peer 检查通过；保留原失败回执，未修改安装包或放宽 peer 检查。
+
+标准重绑保留 Node **24.22.1**、Lark SDK **1.76.0**、原包根、准确单一 SDK peer、wrapper/参数/环境与运行意图。通过公共 `upgradeRuntime()` 完成 schema **17→18**。停机差异仅为 `runtime:minimum-version` 更新及新增一条 `work-event-context-v1` migration；kv 仍 418 行，migration 15→16 行。原始与公开 jobs settings 完全相同，没有再次迁移预算配置。历史协调事件、工单、作业、材料、回执、domain/receipts/effects 表，Collector 三个业务数据库、到期状态、冻结文件、视频引用、授权身份和知识全部与一致备份后的停机基线相同。
+
+**10:38:57.109** 两服务恢复 healthy，schema 18、explicit 路由与 **30 分钟 / native tick 1800 秒 / 报告核对 30 秒** 均通过。随后在本机准确绑定下再次运行 Collector **172/172**、路由与通知验收 **1/1**，无失败、取消或跳过；测试使用隔离状态和模拟通道，无真实模型或外发。独立只读复核确认 **38 条**旧 completed 原始记录逐字节未变，**10 条**残留错误经发布包共用的纯展示投影只作历史诊断。没有执行会初始化 runtime 的 CLI；这项证据不是公共 CLI 的实际运行测试，Collector 代码也未引入私有读取。
+
+SDK [发布文档 PR #38](https://github.com/imjszhang/js-superagent/pull/38)、longrun [PR #12](https://github.com/imjszhang/js-longrun/pull/12)、skill [PR #28](https://github.com/imjszhang/js-superagent-skill/pull/28) 均经 CI 通过后合并，原发布 tag 和资产未移动。私有维护证据在 `~/.js-superagent-maintenance/collector-work-event-alpha0-20261130/`；凭据、原消息正文、数据库备份和授权 URL 不提交仓库。
+
+独立复核进一步确认 **175 个**受保护 KV 记录、**7 个**领域／回执／effect 表的停机前后证据一致。首采样后 **51.004 秒**，同一 watcher 代次的 `lastSuccessfulReconcileAt` 从 **10:38:56.996→10:39:57.121** 自然推进，触发来源为 periodic，两次均健康。当前业务库、保留文件及业务到期状态仍无变化。这验证周期核对在运行，**不证明本机原生目录事件已实时到达**；本机原生事件测试限制继续保留，不能用周期成功覆盖它。
+
+**N7 新输入验收仍待用户发送新网页和含语音的视频。** 旧两条样本此前在旧版本完成，不算作新修复真实验收。升级过程没有手动 tick/collect/retry、历史重放或补发；不能从服务健康和模拟通知通过推断真实转写、入库、Flomo 或飞书送达。

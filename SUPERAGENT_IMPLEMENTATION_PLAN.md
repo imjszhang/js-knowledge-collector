@@ -1,4 +1,14 @@
-# 阶段预算替换：本轮实施状态（2026-11-30）
+# 当前计划：结果通知 stale 修复（2026-11-30）
+
+完整实施计划见 [结果通知 stale 修复实施计划](COORDINATION_RESULT_STALE_PLAN.md)。本轮 **N0–N6 已完成，2026-11-30 10:38:57（北京时间）本机升级并恢复健康；N7 等待用户发送新链接后验收**。正式组合为 SDK `0.18.0-alpha.0`、longrun `0.2.0-alpha.8`、skill `0.11.0`，状态 schema 18。工作结果事件已采用相关上下文与实际读取依赖校验、按尝试隔离会话，保留权限和动作验证，并区分成功状态与历史错误。Collector 核心与组件保持解耦，采集仍每 30 分钟一次。
+
+验收方式已由用户改为本人私聊发送链接，不再等待 lark-cli 用户发送 OAuth。2026-11-30 的新网页与视频均已入队，入队通知均已由平台回读；网页结果协调两次 stale 后成功，暴露本轮待修问题。两条样本后续均在自然批次完成，网页和视频的 Flomo 及两批飞书通知已核验；旧版通知的自动 stale 重评仍保留。业务验收与新通知修复分别记账，见 [VALIDATION.md](VALIDATION.md)。
+
+以下为此前阶段的历史实施状态；“待 OAuth／尚未发链接”等描述是该阶段记录时点，不是当前阻塞。
+
+---
+
+# 阶段预算替换：历史实施状态（2026-11-30）
 
 **本轮代码、测试和组件发布已完成；本机于 2026-11-30 01:46:21（北京时间）升级并恢复健康，新链接真实验收尚未执行。** SDK [PR #35](https://github.com/imjszhang/js-superagent/pull/35)、longrun [PR #9](https://github.com/imjszhang/js-longrun/pull/9)、skill [PR #25](https://github.com/imjszhang/js-superagent-skill/pull/25) 均已合并；正式组合为 SDK `0.17.0-alpha.0`、longrun `0.2.0-alpha.7`、skill `0.10.0`。发布来源、签名／归档、状态迁移和安装后验证见 [VALIDATION.md](VALIDATION.md)。用户已授权使用 lark-cli 发新链接，但发送预检缺少 `im:message.send_as_user`，正在等待用户完成飞书 OAuth；不能以部署健康代替实际入队、Flomo 或飞书送达。
 
