@@ -594,6 +594,6 @@ skill [PR #29](https://github.com/imjszhang/js-superagent-skill/pull/29) 合并�
 
 第二次采样首次检查为 `requires-review`，原因是恰好读到临时新增的 `source:feishu:owner`。准确 alpha.1 源码显示来源轮询取得该租约并在 finally 删除；当时 public owner 为 alive，随后两次只读查询该键均已消失。没有修改审计 allowlist 或覆盖原检查；另存分类证据，将唯一变化归为正常轮询租约，历史业务保护检查保持。最终独立复核证据为维护目录的 `independent-post-upgrade-review.json`，SHA-256 `30643564b55f6628246f1aa63320d781284021eed1fc4d7639188b12552e513b`。
 
-skill 发布说明 [PR #30](https://github.com/imjszhang/js-superagent-skill/pull/30) 已经 CI 通过并合并为 `b7ca155f70270eb899f0cefec8eb9504fae477d5`，后续 main CI **46360723093** 成功，原发布 tag 和附件不变。SDK 发布说明 [PR #40](https://github.com/imjszhang/js-superagent/pull/40) 独立于发布源码，仅改文档，本节时仍等完整 CI；不影响已核验的正式包和当前部署。
+skill 发布说明 [PR #30](https://github.com/imjszhang/js-superagent-skill/pull/30) 已经 CI 通过并合并为 `b7ca155f70270eb899f0cefec8eb9504fae477d5`，后续 main CI **46360723093** 成功，原发布 tag 和附件不变。SDK 发布说明 [PR #40](https://github.com/imjszhang/js-superagent/pull/40) 的完整 CI **46360700713** 两项成功后，于 **13:50:03** 合并为 `9d1957fd7962287b7443ea1e27f1dac80809440d`；仅改五份文档，原发布 tag 仍指向 `86f4e0492419c0036a0f2ed54512e2d73ffee0ba`，不替换正式包或当前部署。该文档合并后的 main CI 是另一次后续运行，不冒充已完成的 PR／发布源 CI。
 
-已请用户在补丁部署后另发一条新网页链接，针对首次入队结果通知进行验收；此前样本不重放。收到新输入前，相关真实验收仍为待执行。
+已请用户在补丁部署后另发一条新网页链接，针对首次入队结果通知进行验收；此前样本不重放。最后一次只读采样 **13:48:54.076** 未发现部署后的新 operator 事件，真实验收保持 `pending-user-input`。额外观察器运行约 4 分 33 秒后已停止并核实进程退出，没有遗留轮询；证据为本轮维护目录的 `live-input-observation/observer-cleanup.json`。收到新输入后再继续原渠道实测。
