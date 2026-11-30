@@ -611,3 +611,29 @@ skill 发布说明 [PR #30](https://github.com/imjszhang/js-superagent-skill/pul
 原固定故障通知已为 sent，并经 lark-cli 用户身份回读正确机器人和私聊的唯一消息，内容 SHA-256 与原 Outbox 相同；通知明确表示本次协调未完成、请求和已保存记录保留，没有误报入队。平台回读不证明用户已读。私有证据在本轮维护目录的 `live-acceptance-20261130T0609/`，包括原事件、来源与失败通知回读、`defer-contract-reproduction.json`；原消息、提示、身份和正文不提交仓库。
 
 已向用户提出是否将这处接单合同修复及随后一次原消息恢复纳入范围。待确认前仅诊断与记录，没有修改 SDK、重启服务、人工 retry、重放链接或补发通知；采集配置仍为 **30 分钟 / 1800 秒 / 30 秒**。修复应统一 SDK 通用分支提示、字段反馈与有界纠错，保留严格校验和合法 defer 的原阶段转换；不得通过强制接单或让 Collector 读取组件私有状态兜底。入口来源事实与裸链接直接接单稳定性是另一个边界，不与本次字段阻断混为一谈。结果通知 stale 补丁的新输入实测目前是 **被前置接单失败阻断，尚未触达**。
+
+
+### 路由合同修复 alpha.2：发布、升级与边界复核
+
+2026-11-30，本轮修复集中在 SDK 通用路由层：统一各分支的字段合同，明确 defer 的 triggerId/ticketId/title/read 为 null；字段纠错点名问题，通用纠错保留原请求意图、授权与明确目标，允许主机要求的 defer/read/原 stop 分支变化。计数只在调用前预算检查通过后增加；最终失败原因被权限、期限或控制状态替换时，仍保留同一次可信路由异常的调用计数。没有增加 Collector 专用 URL 分流、队列读取或组件私有状态依赖。
+
+复核发现的三处遗漏均已补修并测试：不完整输入与未读目标的纠错分支、首次/两次纠错开始前到期不虚增计数、暂停导致最终 stale 时计数保留及重开持久化；伪造错误属性不能注入计数。Node 24 相关回归 **128/128**、Node 22.13 **84/84** 通过。SDK [PR #41](https://github.com/imjszhang/js-superagent/pull/41) 完整 CI 通过 **2057/2057 Node、154/154 core、154/154 SQLite、243/243 最低 Node 合同测试**；准确合并源为 `653a62b425a9bda4c6404e2d2dd11fe8a4692dfd`，整树与已测候选相同。main 检查及唯一[受信发布流程](https://github.com/imjszhang/js-superagent/actions/runs/46378936537)均成功。
+
+[SDK 0.18.0-alpha.2](https://github.com/imjszhang/js-superagent/releases/tag/v0.18.0-alpha.2) 的 workflow artifact、registry 字节与 SRI、npm 签名、签名来源证明、独立消费者、annotated tag 和 Release 附件均验证通过。归档 SHA-256 `3552305897680d2b52b9c15348aaa4542381210c27533818e72aaff7891d78f1`，manifest SHA-256 `2ee84fbb4659de1f296e677467339a473485026173dcfcbe9e251b9e0aacf46e`。longrun 保持 **0.2.0-alpha.8**，以新 alpha.2 peer 独立核验原发布包、签名/来源、实际唯一 SDK 解析及 Release 附件，未重新发布 longrun。
+
+[skill 0.11.2](https://github.com/imjszhang/js-superagent-skill/releases/tag/v0.11.2) 经 [PR #31](https://github.com/imjszhang/js-superagent-skill/pull/31) 合并，准确来源 `1eb54f98115243ccaa7e9d9ba31435fb487f7ad9`，main CI **46381825892** 与 tag CI **46382034016** 成功。正式完整安装归档 SHA-256 `0095ca9197293673b786460521639e3e41b59289ee5f8c2b254e8101eeda99f8`；24 个安装文件、目录、权限、tag 和两个下载附件均核验。正式 registry 组合在 Node 24 / Node 22.13 各通过技能 **60/60**。隔离 Collector 使用新组合通过 **172/172** 及路由验收 **1/1**，验证后源码/组件文件与固定来源相同；测试只使用合成输入和模拟通道，不证明真实视频转写或外发。
+
+**16:31–16:33（北京时间）**完成本机升级。飞书 bot 应用与生产配置匹配、所需消息 scope 有效、原私聊最新页实际可读；未发送测试消息，该单页不代表完整历史积压核验。切换前刷新唯一共享消费者盘点和两次空闲核验，先停 longrun，再停 SDK；确认所属进程/owner 退出，一致备份后卸载原服务。准确 registry 安装禁用 lifecycle scripts，SDK **343/343**、longrun **31/31** 文件集合、内容和权限与正式归档一致，skill 24 文件来自准确发布 tag。
+
+标准重绑与原参数重装后，停态独立比较 SDK **11 张表**和完整 Collector 业务快照均相同，差异表为空；schema **18→18**，未调用 init、upgradeRuntime 或 configureJobs。原工单、历史事件、发送回执、业务数据、jobs/路由配置、知识与权限保留，审阅后才恢复原运行意图。**16:33:06.466** 两服务 healthy，准确版本为 SDK **0.18.0-alpha.2**、longrun **0.2.0-alpha.8**、skill **0.11.2**；explicit 路由及 **30 分钟业务采集 / 1800 秒 native tick / 30 秒状态核对**保持。
+
+本机原生目录监听超时被独立实验隔离到 Node/macOS 目录事件交付：Node 24 和 Node 22 同一文件各写入四次，文件监听收到四次事件、目录监听零事件且未报错。底层原因尚未确定，未通过增加 SDK 轮询或削弱测试断言掩盖；原始 watcher 测试在 GitHub macOS 完整通过。此发布不能宣称本机实时目录事件已恢复，仍使用 longrun 原有周期核对。私有发布、备份、语义比对及升级证据位于 `~/.js-superagent-maintenance/collector-route-contract-alpha2-20261130/`。
+
+本轮未手动 tick、collect、retry、重放原链接或补发通知。14:09 的原失败仍保留；新版本的真实新输入、自然批次、转写/入库、Flomo 和飞书通知需另行验收，不由发布、隔离测试或服务健康代替。
+
+
+升级后的只读观察确认，原 watcher 在恢复后自然执行了一次 periodic 核对，完整观察与投影均为 fresh/complete，未手动 tick/collect。独立两次采样间隔 **55.154 秒**，同一 SDK 和 watcher 进程持续健康，periodic 成功时间从 **16:34:06.463→16:35:06.594** 自然推进。准确文件、peer、来源绑定、原环境/服务参数、全部业务库和保留文件、**87 个原协调事件**均复核不变，原失败没有重试。
+
+独立审计首次显示 `requires-review`，原因是停服重启后增加了三条健康诊断 KV。保留原审计快照与 allowlist，逐条核实为已有飞书来源 `source-stale` 健康事件的 opened→resolved：**16:32:54.910** 打开、**16:33:02.915** 恢复；当时上次来源成功距今 **154.835 秒**超过 **120 秒**阈值。这是维护窗口的来源新鲜度记录，不是路由或结果协调 stale，未重写或清除。最终独立结论为 `passed-with-classified-health-history-changes`，证据 `independent-post-upgrade-review.json` SHA-256 `90ac500553e7297a4ed07dd8a9a14ebe9f462641976b2ed167981434b7c72aa3`。
+
+skill 后续发布说明 [PR #32](https://github.com/imjszhang/js-superagent-skill/pull/32) 已合并为 `43db7570efb21a518d579bc49afd46879bd01595`，main CI **46382716984** 成功；原 v0.11.2 tag 和安装归档不变。SDK 发布说明单独维护，正式发布源和部署包始终是上述 `653a62b`。
