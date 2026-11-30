@@ -637,3 +637,5 @@ skill 发布说明 [PR #30](https://github.com/imjszhang/js-superagent-skill/pul
 独立审计首次显示 `requires-review`，原因是停服重启后增加了三条健康诊断 KV。保留原审计快照与 allowlist，逐条核实为已有飞书来源 `source-stale` 健康事件的 opened→resolved：**16:32:54.910** 打开、**16:33:02.915** 恢复；当时上次来源成功距今 **154.835 秒**超过 **120 秒**阈值。这是维护窗口的来源新鲜度记录，不是路由或结果协调 stale，未重写或清除。最终独立结论为 `passed-with-classified-health-history-changes`，证据 `independent-post-upgrade-review.json` SHA-256 `90ac500553e7297a4ed07dd8a9a14ebe9f462641976b2ed167981434b7c72aa3`。
 
 skill 后续发布说明 [PR #32](https://github.com/imjszhang/js-superagent-skill/pull/32) 已合并为 `43db7570efb21a518d579bc49afd46879bd01595`，main CI **46382716984** 成功；原 v0.11.2 tag 和安装归档不变。SDK 发布说明单独维护，正式发布源和部署包始终是上述 `653a62b`。
+
+SDK 发布说明 [PR #42](https://github.com/imjszhang/js-superagent/pull/42) 的完整 CI **46382197038** 两项均真实成功后，合并为 `6f7b0b41ed883d6905dc262ce04794cd36c39229`；仅四份文档，正式 tag 仍指向原发布源 `653a62b`，没有替换部署包。后续 docs-only main CI 是独立运行，不混作发布来源证据。最终只读健康采样 **16:42:49.840** 两服务持续 healthy，状态观察 fresh，最近自然核对为 **16:42:37.553**，周期仍为 **30 / 1800 / 30**。
