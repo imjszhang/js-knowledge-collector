@@ -5,15 +5,16 @@ import { createRedactor, redact, redactError } from './redact.js';
 test('redaction removes configured secrets, URL encodings, webhook addresses, and proxy credentials recursively', () => {
     const config = {
         llm: { apiKey: 'fixture/key+one', proxy: 'http://proxy-user:proxy-secret@proxy.example:8080' },
+        vision: { apiKey: 'distinct-vision-key' },
         remote: { token: 'remote-fixture-token' },
         flomo: { apiUrl: 'https://flomo.example/i/fixture-hook-path/' },
     };
     const original = { warnings: [{message: 'Incorrect key: fixture/key+one (fixture%2Fkey%2Bone)'}],
-        body: { trace: 'remote-fixture-token', webhook: config.flomo.apiUrl },
+        body: { trace: 'remote-fixture-token distinct-vision-key', webhook: config.flomo.apiUrl },
         cause: {message: `Failed ${config.llm.proxy}; password proxy-secret`}, normal: 'A readable diagnostic' };
     const safe = redact(original, config, {});
     const serialized = JSON.stringify(safe);
-    for (const value of ['fixture/key+one', 'fixture%2Fkey%2Bone', 'remote-fixture-token', 'fixture-hook-path', 'proxy-user', 'proxy-secret']) assert.ok(!serialized.includes(value), value);
+    for (const value of ['fixture/key+one', 'fixture%2Fkey%2Bone', 'remote-fixture-token', 'distinct-vision-key', 'fixture-hook-path', 'proxy-user', 'proxy-secret']) assert.ok(!serialized.includes(value), value);
     assert.equal(safe.normal, original.normal);
     assert.match(original.warnings[0].message, /fixture/); // No mutation of source data.
 });

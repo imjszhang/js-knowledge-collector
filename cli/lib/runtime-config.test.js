@@ -79,3 +79,18 @@ test('video archive configuration resolves paths and validates without altering 
     assert.throws(() => resolveRuntimeConfig({ configPath, videoArchive: { enabled: 'yes' } }, {}), { code: 'CONFIG_INVALID' });
     assert.throws(() => resolveRuntimeConfig({ configPath, videoArchive: { timeoutMs: 0 } }, {}), { code: 'CONFIG_INVALID' });
 });
+
+test('vision inherits the gateway but has independent model and reasoning settings', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kc-vision-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const configPath = path.join(dir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ llm: { baseURL: 'https://gateway.example/v1', apiKey: 'test-key', model: 'text-model' }, vision: { model: 'deepseek-flash', reasoningEffort: 'low' } }));
+    const c = resolveRuntimeConfig({ configPath }, {});
+    assert.equal(c.vision.baseURL, c.llm.baseURL);
+    assert.equal(c.vision.apiKey, c.llm.apiKey);
+    assert.equal(c.vision.model, 'deepseek-flash');
+    assert.equal(c.vision.reasoningEffort, 'low');
+    assert.equal(c.llm.model, 'text-model');
+    assert.equal(c.llm.reasoningEffort, undefined);
+    assert.throws(() => resolveRuntimeConfig({ configPath, vision: { reasoningEffort: 'invalid' } }, {}), { code: 'CONFIG_INVALID' });
+});

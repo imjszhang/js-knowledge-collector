@@ -71,7 +71,9 @@ Skill 可单独复制到 `.agents/skills/knowledge-collector`；没有 MCP 时�
 
 通过 `REMOTE_DB_TOKEN` 提供认证令牌。支持 `REMOTE_DB_ENABLED`、`REMOTE_DB_BASE_URL`、`REMOTE_DB_API_PREFIX` 和 `REMOTE_DB_HTTP_PROXY`。远端失效会报错，不降级到空本地库。强制更新文章要求远端服务升级到支持 PATCH 的本版本。
 
-摘要使用独立 LLM API：配置 `llm.baseURL/apiKey/model/proxy` 或 `LLM_API_BASE_URL/LLM_API_KEY/LLM_API_MODEL`（代理为 `LLM_HTTP_PROXY`）。不配置时仍可收藏正文，返回明确的摘要失败状态；`noSummary:true` 表示主动跳过。Codex 当前会话不会自动充当该 API。
+摘要使用独立 LLM API：配置 `llm.baseURL/apiKey/model/proxy` 或 `LLM_API_BASE_URL/LLM_API_KEY/LLM_API_MODEL`（代理为 `LLM_HTTP_PROXY`）。文本摘要可设为 `llm.model:"deepseek-flash"`、`llm.reasoningEffort:"low"`、`llm.maxTokens:8192`；当前部署已采用这组远程网关配置。不配置接口时仍可收藏正文，返回明确的摘要失败状态；`noSummary:true` 表示主动跳过。Codex 当前会话不会自动充当该 API。
+
+视频没有可信转写时，使用独立的 `vision` 配置执行抽样画面 OCR 和视觉总结。默认模型为远程 `deepseek-flash`、推理强度为 `low`，网关、密钥和代理继承 `llm`，也可单独覆盖；配置 `vision` 不会修改文本摘要的 `llm.model`。最多抽取 12 帧，结果保留时间戳、原帖文字与各项内容来源，并说明抽样遗漏和 OCR 误差；视觉内容不称为语音转写。ASR 仍由 archive 自己的 Whisper 配置负责。详情与配置示例见 [视频采集](VIDEO-COLLECTION.md)。
 
 浏览器 SDK 是可选依赖。`browser.serverUrl` 指向已有 JS Eyes 服务，`browser.modulePath` 或 `JS_EYES_MODULE_PATH` 可指定自定义 SDK；`browser.useBrowser:false` 可显式使用普通 HTTP 抓取。仅安装 SDK 不代表浏览器服务已连接。视频抓取可能还需要 yt-dlp、ffmpeg 等已有运行依赖。
 
@@ -107,7 +109,7 @@ node adapters/longrun.mjs --config /absolute/config.json status knowledge-collec
 
 `cli/batch.js` 是显式手动执行，不检查是否到点。自动运行使用 longrun wrapper；不是让模型循环处理链接。批次启动时冻结最多 `schedule.batchLimit` 条（默认 100），全局只有一个活动批次。失败任务下一批才重试；空队列不生成报告工单。终止后恢复原批次，新增链接不会混入。批次存档保留本轮结果，后续重试不会改写旧统计。
 
-`schedule.notify:true` 且配置好项目飞书操作者时，非空批次通过短 Superagent 报告工单发送原生操作者私信。报告工单完成和消息送达是两个独立状态。视频通知优先采用已保存转写结果；完成检查点同步视频任务状态，旧记录查询也可从匹配的完成结果推导状态，避免初始 `queued` 覆盖成功事实。历史等待批次快照仍保留当时状态。组内原接单回执仍走原通道，批次汇总默认不群发。
+`schedule.notify:true` 且配置好项目飞书操作者时，非空批次通过短 Superagent 报告工单发送原生操作者私信。报告工单完成和消息送达是两个独立状态。视频通知优先采用已保存的完成结果；可信转写显示 `videoTask.status:succeeded`，无可信转写则保持 `videoTask.status:archived`，并用 `visualStatus:complete/failed` 区分视觉处理结果。视觉内容入库成功不改变“视频已归档、无可信转写”的事实。完成检查点同步这些状态，旧记录查询也可从匹配的完成结果推导状态，避免初始 `queued` 覆盖后续结果；历史批次快照仍保留当时状态。组内原接单回执仍走原通道，批次汇总默认不群发。
 
 报告状态通过 longrun 的通用 `reconcile` 路由核对：文件事件加快响应，组件的独立周期检查补偿遗漏。Collector 不运行另一条轮询循环，也不读取组件私有数据库；读取使用公共观察会话。适配器要求 longrun 的 reconciliation/partial-results v1 能力，不支持的绑定会明确拒绝启动 watcher。
 
@@ -124,7 +126,7 @@ node cli/worker.js --config /absolute/config.json --once
 
 worker 是前台进程，默认串行领取任务。`--once` 最多处理一个当前可领取任务；多个任务应持续运行 worker。SIGINT/SIGTERM 等当前采集结束后退出，强制结束则等待租约到期恢复。不会自动安装系统常驻服务。
 
-状态为 `pending → running → succeeded`，可重试失败进入 `retry_wait`，超过次数或不可重试错误进入 `failed`。迁移中无法确定的任务进入 `needs_review`；显式取消保留为 `cancelled`。同一活动目标排重，`force:true` 创建独立任务。`enqueue-many` 使用稳定 `requestId` 保证整条消息重放返回原回执，即使原任务已经完成。多 worker 使用 SQLite 原子领取和租约避免重复领取。配置 `worker.maxAttempts` 默认 3（首次也计入），`leaseMs` 默认 30000，`pollMs` 默认 1000，`retryBaseMs` 默认 2000。
+采集任务状态为 `pending → running → succeeded`，可重试失败进入 `retry_wait`，超过次数或不可重试错误进入 `failed`。关联的视频任务另有 `archived` 终态（视频已归档、无可信转写）；采集成功可来自已标注来源的 OCR 和视觉总结，视觉失败也保留此归档状态与原因。迁移中无法确定的任务进入 `needs_review`；显式取消保留为 `cancelled`。同一活动目标排重，`force:true` 创建独立任务。`enqueue-many` 使用稳定 `requestId` 保证整条消息重放返回原回执，即使原任务已经完成。多 worker 使用 SQLite 原子领取和租约避免重复领取。配置 `worker.maxAttempts` 默认 3（首次也计入），`leaseMs` 默认 30000，`pollMs` 默认 1000，`retryBaseMs` 默认 2000。
 
 文章保存后先持久化检查点，再执行 Flomo。只有 HTTP 2xx 且业务响应 `code:0` 才确认成功，队列结果的 `flomoReceipt` 保存 HTTP 状态、业务码、回执时间以及响应中可用的消息和 memo ID，不保存完整响应或凭据。发送前持久化意图；发送过程崩溃、非零业务码或无法确认的响应会保留 `flomoStatus:uncertain`，不会自动重发。需要先人工核对 Flomo。标签、备注和自动标签来源标记保留在任务及批次快照中；本次迁移不新增文章标签字段或自动打标模型。
 
@@ -135,3 +137,5 @@ worker 是前台进程，默认串行领取任务。`--once` 最多处理一个�
 `doctor` 返回数据库可用性、路径、LLM 是否配置、SDK 是否安装和 worker 心跳，不输出密钥。SDK 检查不建立浏览器连接；浏览器运行可用性以实际抓取结果为准。`AUTH_FAILED` 检查令牌；`BROWSER_UNAVAILABLE` 检查 SDK／服务；`CONFIG_INVALID` 检查配置；摘要失败查看返回的 `warnings`。
 
 测试覆盖旧 API、远端 PATCH、本地文档和 HTTP 抓取、LLM 隔离、MCP 子进程、任务竞争与崩溃恢复。发布前运行 `npm test`，按 `VALIDATION.md` 复核实际安装与 Codex 验收记录。
+
+通用 `chat` / `chatMessages` 会将 `reasoningEffort` 转为 API 的 `reasoning_effort`；具体档位取决于所连网关与模型。需为推理和最终输出预留足够 token，截断结果会明确失败。视觉结果按媒体内容、模型、推理强度、抽帧方案及原帖来源缓存；`force` 可重新分析画面，`forceSummary` 只刷新文本摘要。切换模型或查询旧记录不会自动重写历史摘要、旧批次或 Flomo 回执。

@@ -19,7 +19,7 @@ function getClient(options = {}) {
     }
     const fetchImpl = createProxiedFetch(options.proxy ?? resolveLlmProxyUrl());
     // Per-call configuration must never reuse another caller's credentials.
-    return new OpenAI({ apiKey, baseURL, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
+    return new OpenAI({ apiKey, baseURL, timeout: options.timeoutMs ?? 120000, maxRetries: options.maxRetries ?? 2, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
 }
 
 function getModel() {
@@ -43,6 +43,7 @@ export async function chat(systemPrompt, userMessage, options = {}) {
 
         const completion = await client.chat.completions.create({
             model,
+            ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
             messages: [
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: userMessage },
@@ -51,6 +52,7 @@ export async function chat(systemPrompt, userMessage, options = {}) {
             temperature: options.temperature ?? 0.7,
         });
 
+        if (completion.choices[0]?.finish_reason === 'length') throw Object.assign(new Error('模型输出被 token 上限截断，未作为完整结果保存。'), { code: 'LLM_OUTPUT_TRUNCATED', retryable: false });
         return completion.choices[0]?.message?.content?.trim() || '';
     } catch (error) {
         throw redactError(error, { llm: options });
@@ -70,11 +72,13 @@ export async function chatMessages(messages, options = {}) {
 
         const completion = await client.chat.completions.create({
             model,
+            ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
             messages,
             max_tokens: options.maxTokens || 4096,
             temperature: options.temperature ?? 0.7,
         });
 
+        if (completion.choices[0]?.finish_reason === 'length') throw Object.assign(new Error('模型输出被 token 上限截断，未作为完整结果保存。'), { code: 'LLM_OUTPUT_TRUNCATED', retryable: false });
         return completion.choices[0]?.message?.content?.trim() || '';
     } catch (error) {
         throw redactError(error, { llm: options });

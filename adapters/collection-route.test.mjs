@@ -47,6 +47,18 @@ test('saved transcript completion overrides an older queued video checkpoint in 
     assert.equal(item.flomoStatus, 'sent');
 });
 
+test('archived video with an available transcript reports successful preparation', () => {
+    const result = batchReport({ id: 'trusted-video', status: 'completed', stats: { succeeded: 1 },
+        items: [{ snapshot: { id: 'job', status: 'succeeded', stage: 'completed',
+            videoTask: { taskId: 'archive-task', status: 'queued' },
+            result: { record_id: 'saved', videoArchive: { taskId: 'archive-task', archiveStatus: 'archived',
+                transcriptStatus: 'available', transcriptSource: 'whisper' } } } }] });
+    const item = JSON.parse(result.summary).items[0];
+    assert.equal(item.videoStatus, 'succeeded');
+    assert.equal(item.videoStatusLabel, undefined);
+    assert.equal(item.recordId, 'saved');
+});
+
 test('status is observation-only; cadence skips missed intervals and persists pause across reopen', t => {
     const { config } = fixture(t);
     assert.equal(readSchedule(config).updatedAt, null);
@@ -334,4 +346,43 @@ test('managed wrapper requires one real absolute configuration', t => {
     assert.deepEqual(parseConfigArgument(['--config', configFile, 'service', 'status']), { configPath: fs.realpathSync(configFile), args: ['service', 'status'] });
     assert.throws(() => parseConfigArgument(['--config', 'relative.json', 'tick']), /absolute/);
     assert.throws(() => parseConfigArgument(['--config', configFile, '--config', configFile, 'tick']), /exactly one/);
+});
+
+test('visual completion reports archived without a trusted transcript and retains content provenance', () => {
+    const report = batchReport({ id: 'visual-batch', status: 'completed', stats: { succeeded: 1 }, items: [{
+        snapshot: { id: 'visual-job', status: 'succeeded', stage: 'completed',
+            videoTask: { taskId: 'visual-task', status: 'queued' },
+            result: { record_id: 'visual-record', summaryStatus: 'complete', videoArchive: {
+                taskId: 'visual-task', archiveStatus: 'archived', transcriptStatus: 'unavailable',
+                transcriptError: { code: 'TRANSCRIPT_LOW_CONFIDENCE' }, visualStatus: 'complete',
+                contentSources: ['original_post', 'ocr', 'visual_summary'],
+            } } },
+    }] });
+    const item = JSON.parse(report.summary).items[0];
+    assert.equal(item.status, 'succeeded');
+    assert.equal(item.videoStatus, 'archived');
+    assert.equal(item.videoStatusLabel, '视频已归档、无可信转写');
+    assert.equal(item.transcriptStatus, 'unavailable');
+    assert.equal(item.transcriptErrorCode, 'TRANSCRIPT_LOW_CONFIDENCE');
+    assert.equal(item.visualStatus, 'complete');
+    assert.deepEqual(item.contentSources, ['original_post', 'ocr', 'visual_summary']);
+    assert.equal(item.recordId, 'visual-record');
+    assert.equal(item.summaryStatus, 'complete');
+});
+
+test('visual failure reports the saved archive state without an article result', () => {
+    const report = batchReport({ id: 'visual-failed-batch', status: 'completed', stats: { failed: 1 }, items: [{
+        snapshot: { id: 'visual-failed-job', status: 'failed', stage: 'failed',
+            error: { code: 'VIDEO_VISUAL_FAILED' }, result: null,
+            videoTask: { taskId: 'visual-task', videoId: 'visual-id', status: 'archived', archiveStatus: 'archived',
+                transcriptStatus: 'unavailable', visualStatus: 'failed' } },
+    }] });
+    const item = JSON.parse(report.summary).items[0];
+    assert.equal(item.status, 'failed');
+    assert.equal(item.videoStatus, 'archived');
+    assert.equal(item.videoStatusLabel, '视频已归档、无可信转写');
+    assert.equal(item.transcriptStatus, 'unavailable');
+    assert.equal(item.visualStatus, 'failed');
+    assert.equal(item.errorCode, 'VIDEO_VISUAL_FAILED');
+    assert.equal(item.recordId, null);
 });

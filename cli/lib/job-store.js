@@ -41,20 +41,41 @@ function uncertainFlomoResult(value) {
         message: 'Worker could not confirm Flomo delivery. Delivery may have succeeded; automatic resend is disabled.',
     }] };
 }
-// A collected archive result proves preparation finished. Persist that fact in
-// the same fenced write as its result, without replacing another task's identity.
+// Collection success can contain visual evidence without a trusted transcript.
+// Preserve the archive outcome independently of the knowledge collection outcome.
+function completedVideoTask(video) {
+    if (typeof video?.taskId !== 'string' || !video.taskId || typeof video.videoId !== 'string' || !video.videoId) return null;
+    const archived = video.transcriptStatus === 'unavailable'
+        && (video.archiveStatus === 'archived' || video.status === 'archived');
+    return { taskId: video.taskId, status: archived ? 'archived' : 'succeeded', videoId: video.videoId,
+        ...(archived ? { archiveStatus: 'archived', transcriptStatus: 'unavailable', transcriptSource: null }
+            : video.transcriptSource ? { transcriptSource: video.transcriptSource } : {}),
+        ...Object.fromEntries(['archiveStatus', 'transcriptStatus', 'transcriptError', 'visualStatus', 'contentSources']
+            .filter(key => video[key] !== undefined).map(key => [key, video[key]])), message: null };
+}
+// Persist the preparation outcome with its collected result, fencing task identity.
 function completedVideoUpdate(result) {
     const video = result?.videoArchive;
-    if (typeof video?.taskId !== 'string' || !video.taskId || typeof video.videoId !== 'string' || !video.videoId) {
-        return { sql: '', values: [] };
-    }
-    const task = { taskId: video.taskId, status: 'succeeded', videoId: video.videoId,
-        ...(video.transcriptSource ? { transcriptSource: video.transcriptSource } : {}), message: null };
+    const task = completedVideoTask(video);
+    if (!task) return { sql: '', values: [] };
     return {
-        sql: `,video_task_json=CASE WHEN video_task_json IS NULL OR json_extract(video_task_json,'$.taskId')=?
+        sql: `,video_task_json=CASE WHEN video_task_json IS NULL OR (json_extract(video_task_json,'$.taskId')=?
+            AND (json_extract(video_task_json,'$.videoId') IS NULL OR json_extract(video_task_json,'$.videoId')=?))
             THEN json_patch(COALESCE(video_task_json,'{}'),?) ELSE video_task_json END`,
-        values: [video.taskId, JSON.stringify(task)],
+        values: [video.taskId, video.videoId, JSON.stringify(task)],
     };
+}
+function failedVideoUpdate(videoTask) {
+    if (videoTask === undefined) return { sql: '', values: [] };
+    if (!videoTask || typeof videoTask !== 'object' || Array.isArray(videoTask)
+        || typeof videoTask.taskId !== 'string' || !videoTask.taskId.trim()
+        || typeof videoTask.videoId !== 'string' || !videoTask.videoId.trim()
+        || videoTask.status !== 'archived' || videoTask.archiveStatus !== 'archived'
+        || videoTask.transcriptStatus !== 'unavailable' || !['complete', 'failed'].includes(videoTask.visualStatus)) {
+        throw invalid('Failed video metadata must identify an archived video with unavailable transcript and completed or failed visual processing.');
+    }
+    if (JSON.stringify(videoTask).length > 16000) throw invalid('Video task metadata exceeds 16000 characters.');
+    return completedVideoUpdate({ videoArchive: videoTask });
 }
 function decode(row) {
     if (!row) return null;
@@ -63,11 +84,10 @@ function decode(row) {
     const video = result?.videoArchive;
     // Older completed jobs retained the initial queued reference. Present the
     // stronger saved-result evidence without rewriting rows or frozen batches.
-    if (typeof video?.taskId === 'string' && video.taskId && typeof video.videoId === 'string' && video.videoId
-        && (!videoTask || videoTask.taskId === video.taskId)) {
-        videoTask = { ...videoTask, taskId: video.taskId, status: 'succeeded', videoId: video.videoId,
-            ...(video.transcriptSource ? { transcriptSource: video.transcriptSource } : {}) };
-        delete videoTask.message;
+    const completed = completedVideoTask(video);
+    if (completed && (!videoTask || (videoTask.taskId === video.taskId && (!videoTask.videoId || videoTask.videoId === video.videoId)))) {
+        videoTask = { ...videoTask, ...completed };
+        for (const key of Object.keys(videoTask)) if (videoTask[key] === null) delete videoTask[key];
     }
     return {
         id: row.id, target: row.target, input: parse(row.input), status: row.status,
@@ -437,7 +457,8 @@ export class JobStore {
             [JSON.stringify(result), flomoStatus, ...video.values]);
     }
 
-    fail(id, workerId, error, { retryBaseMs = 2000 } = {}) {
+    fail(id, workerId, error, { retryBaseMs = 2000, videoTask } = {}) {
+        const video = failedVideoUpdate(videoTask);
         return this._exclusive(() => this._transaction(async () => {
             const now = Date.now();
             const job = await this._get("SELECT * FROM collection_jobs WHERE id=? AND owner=? AND status='running' AND lease_until>?", [id, workerId, now]);
@@ -452,8 +473,8 @@ export class JobStore {
             }
             const retry = error.retryable === true && job.attempts < job.max_attempts;
             await this._run(`UPDATE collection_jobs SET status=?,stage=?,error=?,owner=NULL,lease_until=NULL,
-                updated_at=?,available_at=? WHERE id=?`, [retry ? 'retry_wait' : 'failed', retry ? 'waiting_retry' : 'failed', JSON.stringify(error),
-                now, now + (retry ? Math.min(retryBaseMs * 2 ** (job.attempts - 1), 3600000) : 0), id]);
+                updated_at=?,available_at=?${video.sql} WHERE id=?`, [retry ? 'retry_wait' : 'failed', retry ? 'waiting_retry' : 'failed', JSON.stringify(error),
+                now, now + (retry ? Math.min(retryBaseMs * 2 ** (job.attempts - 1), 3600000) : 0), ...video.values, id]);
             return retry ? 'retry_wait' : 'failed';
         }));
     }

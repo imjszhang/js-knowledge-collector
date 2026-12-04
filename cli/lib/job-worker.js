@@ -63,7 +63,8 @@ export async function processClaimedJob({ store, job, workerId, collect, sendFlo
             await ensureOwnership(store.deferVideo(job.id, workerId, sanitize(error.videoTask), { delayMs: videoPollMs }));
             return 'waiting_video';
         }
-        return store.fail(job.id, workerId, sanitize(errorInfo(error)), { retryBaseMs });
+        return store.fail(job.id, workerId, sanitize(errorInfo(error)), { retryBaseMs,
+            ...(error?.videoTask ? { videoTask: sanitize(error.videoTask) } : {}) });
     }
 }
 

@@ -10,10 +10,10 @@ export function createRedactor(config = {}, env = process.env) {
         // Providers may quote a URL-encoded credential instead of the original.
         secrets.add(encodeURIComponent(value));
     };
-    for (const value of [config.llm?.apiKey, config.apiKey, config.remote?.token,
+    for (const value of [config.llm?.apiKey, config.vision?.apiKey, config.apiKey, config.remote?.token,
         config.flomo?.apiUrl, config.flomoApiUrl, env.LLM_API_KEY, env.REMOTE_DB_TOKEN,
         env.FLOMO_API_URL, env.FLOMO_WEBHOOK_URL]) add(value);
-    const urls = [config.llm?.baseURL, config.baseURL, config.remote?.baseUrl,
+    const urls = [config.llm?.baseURL, config.vision?.baseURL, config.vision?.proxy, config.baseURL, config.remote?.baseUrl,
         config.llm?.proxy, config.proxy, config.remote?.proxy, config.flomo?.apiUrl, config.flomoApiUrl,
         env.LLM_API_BASE_URL, env.REMOTE_DB_BASE_URL, env.LLM_PROXY, env.LLM_HTTP_PROXY,
         env.REMOTE_DB_PROXY, env.REMOTE_DB_HTTP_PROXY, env.FLOMO_API_URL, env.FLOMO_WEBHOOK_URL];

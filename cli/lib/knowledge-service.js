@@ -48,7 +48,7 @@ export function createKnowledgeService(config = resolveRuntimeConfig()) {
                 const { collect } = await import('./collector.js');
                 return await collect(input.url || input.path, {
                     ...input, dbPath: config.dbPath, remote: config.remote, workDir: config.workDir,
-                    llm: config.llm, flomoApiUrl: config.flomo?.apiUrl, browser: config.browser, videoArchive: config.videoArchive,
+                    llm: config.llm, vision: config.vision, flomoApiUrl: config.flomo?.apiUrl, browser: config.browser, videoArchive: config.videoArchive,
                 });
             } catch (e) { throw normalizeKnowledgeError(redactError(e, config), 'COLLECT_FAILED'); }
         },

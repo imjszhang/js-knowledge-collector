@@ -97,6 +97,48 @@ test('nonretryable errors fail immediately and finished jobs can be submitted ag
     assert.notEqual((await store.enqueue({ url: 'https://example.com/bad' })).job.id, job.id);
 });
 
+test('failure metadata validates archive state and cannot replace a different video identity', async t => {
+    const { store } = await fixture(t);
+    const videoTask = { taskId: 'archived-task', videoId: 'archived-video', status: 'archived',
+        archiveStatus: 'archived', transcriptStatus: 'unavailable', visualStatus: 'failed' };
+    for (const [index, existing] of [{ taskId: 'other-task' }, { taskId: videoTask.taskId, videoId: 'other-video' }].entries()) {
+        const { job } = await store.enqueue({ url: `https://example.com/video-identity-${index}` });
+        await store.claim({ workerId: 'worker', leaseMs: 30000 });
+        await store.deferVideo(job.id, 'worker', { ...existing, status: 'queued' }, { delayMs: 0 });
+        await store.claim({ workerId: 'worker', leaseMs: 30000 });
+        for (const invalidTask of [{ ...videoTask, taskId: '' }, { ...videoTask, videoId: '' },
+            { ...videoTask, status: 'succeeded' }, { ...videoTask, transcriptStatus: 'complete' }]) {
+            assert.throws(() => store.fail(job.id, 'worker', { code: 'VISION_FAILED' }, { videoTask: invalidTask }), { code: 'INVALID_INPUT' });
+            assert.equal((await store.get(job.id)).status, 'running');
+        }
+        assert.equal(await store.fail(job.id, 'worker', { code: 'VISION_FAILED' }, { videoTask }), 'failed');
+        assert.deepEqual((await store.get(job.id)).videoTask, { ...existing, status: 'queued' });
+    }
+});
+
+test('a database failure after visual success preserves completed evidence through bounded retries', async t => {
+    const { store, open } = await fixture(t);
+    const { job } = await store.enqueue({ url: 'https://example.com/video-database-failure' }, { maxAttempts: 2 });
+    const videoTask = { taskId: 'complete-visual-task', videoId: 'archived-video', status: 'archived',
+        archiveStatus: 'archived', transcriptStatus: 'unavailable', visualStatus: 'complete' };
+    const error = { code: 'STORE_WRITE_FAILED', message: 'Database unavailable', retryable: true };
+    await store.claim({ workerId: 'first', leaseMs: 30000 });
+    assert.equal(await store.fail(job.id, 'first', error, { retryBaseMs: 100, videoTask }), 'retry_wait');
+    const reopened = await open();
+    const waiting = await reopened.get(job.id);
+    assert.equal(waiting.result, null);
+    assert.equal(waiting.attempts, 1);
+    assert.deepEqual(waiting.videoTask, videoTask);
+    assert.deepEqual(JSON.parse((await store._get('SELECT video_task_json FROM collection_jobs WHERE id=?', [job.id])).video_task_json), videoTask);
+    const claimed = await reopened.claim({ workerId: 'second', leaseMs: 30000, now: waiting.availableAt });
+    assert.deepEqual(claimed.videoTask, videoTask);
+    assert.equal(await reopened.fail(job.id, 'second', error), 'failed');
+    const failed = await reopened.get(job.id);
+    assert.equal(failed.attempts, 2);
+    assert.deepEqual(failed.videoTask, videoTask);
+    assert.equal(await reopened.claim({ workerId: 'third', leaseMs: 30000, now: waiting.availableAt + 1000 }), null);
+});
+
 test('heartbeat extends ownership and stopped workers are absent', async (t) => {
     const { store } = await fixture(t);
     assert.equal((await store.workerStatus()).running, false);
@@ -359,4 +401,53 @@ test('completion restores video status for resumed checkpoints without replacing
     await store.claim({ workerId: 'cached' });
     await store.checkpoint(immediate.job.id, 'cached', mismatch);
     assert.deepEqual((await store.get(immediate.job.id)).videoTask, { taskId: 'different', status: 'succeeded', videoId: 'video' });
+});
+
+test('archived visual collection preserves missing-transcript status through checkpoints, reopen and batch history', async t => {
+    const { store, open } = await fixture(t);
+    const { job } = await store.enqueue({ url: 'https://example.com/visual-video' });
+    const first = await store.beginBatch({ workerId: 'first' });
+    await store.claimBatchJob({ batchId: first.batch.id, workerId: 'first' });
+    await store.deferVideo(job.id, 'first', { taskId: 'visual-task', status: 'queued', message: 'Downloading' }, { delayMs: 0 });
+    await store.finishBatch(first.batch.id, 'first');
+    const second = await store.beginBatch({ workerId: 'second' });
+    await store.claimBatchJob({ batchId: second.batch.id, workerId: 'second' });
+    const videoArchive = { taskId: 'visual-task', videoId: 'visual-id', archiveStatus: 'archived',
+        transcriptStatus: 'unavailable', transcriptError: { code: 'TRANSCRIPT_LOW_CONFIDENCE', message: 'Rejected' },
+        visualStatus: 'complete', contentSources: ['original_post', 'ocr', 'visual_summary'] };
+    const result = { record_id: 'visual-record', videoArchive };
+    assert.equal(await store.checkpoint(job.id, 'second', result), true);
+    const expected = { ...videoArchive, status: 'archived' };
+    const reopened = await open();
+    assert.deepEqual((await reopened.get(job.id)).videoTask, expected);
+    const raw = await store._get('SELECT video_task_json FROM collection_jobs WHERE id=?', [job.id]);
+    assert.deepEqual(JSON.parse(raw.video_task_json), expected);
+    await store.succeed(job.id, 'second', result, 'skipped');
+    await store.finishBatch(second.batch.id, 'second');
+    assert.equal((await store.get(job.id)).status, 'succeeded');
+    assert.equal((await store.get(job.id)).videoTask.status, 'archived');
+    assert.equal((await store.getBatch(second.batch.id)).items[0].job.videoTask.status, 'archived');
+    assert.equal((await store.getBatch(first.batch.id)).items[0].job.videoTask.status, 'queued');
+    // Read-time repair of an older stale reference does not mislabel this as a transcript.
+    await store._run('UPDATE collection_jobs SET video_task_json=? WHERE id=?', [JSON.stringify({ taskId: 'visual-task', status: 'succeeded', transcriptSource: 'whisper' }), job.id]);
+    assert.deepEqual((await reopened.get(job.id)).videoTask, expected);
+    assert.equal((await store.getBatch(first.batch.id)).items[0].job.videoTask.status, 'queued');
+});
+
+test('downloaded archive with an available trusted transcript remains succeeded', async t => {
+    const { store, open } = await fixture(t);
+    const { job } = await store.enqueue({ url: 'https://example.com/trusted-archived-video' });
+    await store.claim({ workerId: 'worker', leaseMs: 30000 });
+    await store.deferVideo(job.id, 'worker', { taskId: 'trusted-task', status: 'queued' }, { delayMs: 0 });
+    await store.claim({ workerId: 'worker', leaseMs: 30000 });
+    const videoArchive = { taskId: 'trusted-task', videoId: 'trusted-video', archiveStatus: 'archived',
+        transcriptStatus: 'available', transcriptSource: 'whisper' };
+    await store.checkpoint(job.id, 'worker', { record_id: 'trusted-record', videoArchive });
+    const expected = { ...videoArchive, status: 'succeeded' };
+    assert.deepEqual((await store.get(job.id)).videoTask, expected);
+    assert.deepEqual(JSON.parse((await store._get('SELECT video_task_json FROM collection_jobs WHERE id=?', [job.id])).video_task_json), expected);
+    const reopened = await open();
+    assert.deepEqual((await reopened.get(job.id)).videoTask, expected);
+    await store.succeed(job.id, 'worker', { record_id: 'trusted-record', videoArchive });
+    assert.deepEqual((await reopened.get(job.id)).videoTask, expected);
 });

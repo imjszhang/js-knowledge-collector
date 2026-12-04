@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { isVideoInput, prepareVideo } from './video-archive.js';
 import { collect } from './collector.js';
 import { createKnowledgeService } from './knowledge-service.js';
@@ -14,7 +17,16 @@ const task = { taskId: 'task-1', status: 'succeeded', result: {
     title: '字幕测试', text: '这是完整的视频转写内容，必须保存正文而不能只保存视频介绍。',
     segments: [{ start: 0, end: 12, text: '这是完整的视频转写内容，必须保存正文而不能只保存视频介绍。' }],
     transcriptSource: 'subs', lang: 'zh', assetDir: '/tmp/archive/video-fixture',
+    archiveStatus: 'archived', transcriptStatus: 'available',
 } };
+const archivedTask = { taskId: 'archived-1', status: 'archived', result: {
+    ...task.result, text: '', segments: [], transcriptSource: null,
+    transcriptStatus: 'unavailable',
+    transcriptError: { code: 'TRANSCRIPT_NO_SPEECH', message: '没有可信语音转写' },
+    videoPath: 'video.mp4',
+    originalPost: { text: '归档保存的原帖文字', sourceUrl: task.result.sourceUrl, source: 'platform-description' },
+} };
+const execute = promisify(execFile);
 
 test('video routing distinguishes single videos, feeds, X posts and explicit generic inputs', () => {
     for (const source of [
@@ -66,6 +78,41 @@ test('bridge refuses empty transcripts and reports bounded, non-secret failures'
     await assert.rejects(() => prepareVideo('https://example.com/video', config, { executeFile: async () => { throw { stdout: JSON.stringify({ ok: false, error: { code: 'WHISPER_FAILED', message: 'Transcription failed' } }) }; } }), { code: 'WHISPER_FAILED', retryable: false });
 });
 
+test('bridge accepts archived media only for semantic transcript failures without fabricated transcript content', async () => {
+    const config = { enabled: true, repoPath: '/tmp/archive' };
+    const response = data => async () => ({ stdout: JSON.stringify({ ok: true, data }) });
+    for (const code of ['TRANSCRIPT_NO_SPEECH', 'TRANSCRIPT_EMPTY', 'TRANSCRIPT_LOW_CONFIDENCE']) {
+        const result = { ...archivedTask.result, transcriptError: { code, message: '无可信转写' } };
+        const prepared = await prepareVideo(task.result.sourceUrl, config, { executeFile: response({ ...archivedTask, result }) });
+        assert.deepEqual(prepared, { ...result, taskId: archivedTask.taskId });
+        assert.equal(prepared.text, '');
+        assert.deepEqual(prepared.segments, []);
+    }
+    for (const [name, patch] of [
+        ['archive not complete', { archiveStatus: 'pending' }],
+        ['transcript marked available', { transcriptStatus: 'available' }],
+        ['description substituted as transcript', { text: '把视频介绍冒充语音转写' }],
+        ['whitespace transcript', { text: ' ' }],
+        ['fabricated transcript segments', { segments: [{ start: 0, end: 1, text: '猜测的旁白' }] }],
+        ['missing segments', { segments: undefined }],
+        ['download failure', { transcriptError: { code: 'YTDLP_FAILED' } }],
+        ['provider failure', { transcriptError: { code: 'WHISPER_FAILED' } }],
+        ['missing failure classification', { transcriptError: undefined }],
+        ['relative asset path', { assetDir: 'relative/video' }],
+        ['missing video identity', { videoId: undefined }],
+    ]) {
+        await assert.rejects(() => prepareVideo(task.result.sourceUrl, config, {
+            executeFile: response({ ...archivedTask, result: { ...archivedTask.result, ...patch } }),
+        }), { code: 'VIDEO_ARCHIVE_PROTOCOL' }, name);
+    }
+    await assert.rejects(() => prepareVideo(task.result.sourceUrl, config, {
+        executeFile: response({ ...archivedTask, status: 'almost-archived' }),
+    }), { code: 'VIDEO_ARCHIVE_PROTOCOL' });
+    await assert.rejects(() => prepareVideo(task.result.sourceUrl, config, {
+        executeFile: response({ ...archivedTask, status: 'failed', error: { code: 'YTDLP_FAILED', message: 'download failed' } }),
+    }), { code: 'YTDLP_FAILED' });
+});
+
 async function fixture(t) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'video bridge '));
     t.after(() => fs.rm(dir, { recursive: true, force: true }));
@@ -85,6 +132,9 @@ test('video pending crosses service boundary; completed transcript enters existi
     await response(task);
     const first = await service.collect({ url: task.result.sourceUrl, noSummary: true, videoTask: { taskId: 'task-1' } });
     assert.equal(first.videoArchive.videoId, 'fixture-video');
+    assert.equal(first.videoArchive.archiveStatus, 'archived');
+    assert.equal(first.videoArchive.transcriptStatus, 'available');
+    assert.equal(first.videoArchive.visualStatus, undefined);
     assert.equal(first.existed, false);
     const second = await collect(task.result.sourceUrl, options);
     assert.equal(second.record_id, first.record_id);
@@ -128,4 +178,212 @@ test('cached X text remains an article while observed X video routes to archive'
     await fs.writeFile(cache.outputPath, JSON.stringify({ error: 0, data: { ...data, video_urls: ['https://video.example/a.mp4'] } }));
     await response({ taskId: 'x-video', status: 'running' });
     await assert.rejects(() => collect(url, options), { code: 'VIDEO_PENDING' });
+});
+
+test('archived video uses real sampled frames, stores sourced visual content and reuses its analysis cache', { timeout: 30000 }, async t => {
+    const { dir, response, options } = await fixture(t);
+    const assetDir = path.join(dir, 'assets with spaces');
+    const mediaPath = path.join(assetDir, 'video.mp4');
+    await fs.mkdir(assetDir);
+    await execute('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=4:d=0.5',
+        '-c:v', 'mpeg4', '-q:v', '5', '-an', mediaPath], { timeout: 10000 });
+    const requests = [];
+    const output = {
+        summary: '抽样画面以蓝色背景为主。',
+        ocr: [{ frameIndex: 0, text: '模拟模型识别的画面文字' }],
+        observations: [{ frameIndex: 0, description: '画面呈现蓝色背景。' }],
+    };
+    const server = http.createServer(async (req, res) => {
+        let body = ''; for await (const chunk of req) body += chunk;
+        requests.push({ method: req.method, url: req.url, body: JSON.parse(body) });
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(output) } }] }));
+    });
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+    t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+    const vision = { model: 'deepseek-flash', reasoningEffort: 'low', apiKey: 'fixture-vision-key',
+        baseURL: `http://127.0.0.1:${server.address().port}/v1`, proxy: '', timeoutMs: 5000 };
+    const url = 'https://x.com/example/status/234';
+    const postText = '原帖作者的说法：这支视频是我的新作品。\n原帖第二行仍须保留。';
+    const webText = 'This video is my new work. This cached page contains an automatic translation.';
+    const cached = resolveScrapePaths(url, options.workDir);
+    await fs.mkdir(cached.postDir, { recursive: true });
+    await fs.writeFile(cached.outputPath, JSON.stringify({ error: 0, data: {
+        source_url: url, title: '原帖标题', content: webText, video_urls: ['https://video.example/fixture.mp4'],
+    } }));
+    await response({ ...archivedTask, result: {
+        ...archivedTask.result, sourceUrl: url, assetDir, mediaPath, durationSec: 0.5,
+        description: '普通归档描述不应覆盖明确保存的原帖',
+        originalPost: { text: postText, sourceUrl: url, source: 'platform-description' },
+    } });
+    const service = createKnowledgeService({ ...options, vision });
+    const first = await service.collect({ url, noSummary: true });
+    assert.equal(first.status, 'success');
+    assert.equal(first.existed, false);
+    assert.equal(first.cacheHit, false);
+    assert.equal(first.summaryStatus, 'skipped');
+    assert.equal(first.videoArchive.taskId, archivedTask.taskId);
+    assert.equal(first.videoArchive.archiveStatus, 'archived');
+    assert.equal(first.videoArchive.transcriptStatus, 'unavailable');
+    assert.equal(first.videoArchive.visualStatus, 'complete');
+    assert.equal(first.videoArchive.transcriptError.code, 'TRANSCRIPT_NO_SPEECH');
+    assert.equal(requests.length, 1);
+    const request = requests[0];
+    assert.equal(request.method, 'POST');
+    assert.equal(request.url, '/v1/chat/completions');
+    assert.equal(request.body.model, 'deepseek-flash');
+    assert.equal(request.body.reasoning_effort, 'low');
+    assert.ok(request.body.max_tokens >= 8192);
+    const parts = request.body.messages.find(message => message.role === 'user').content;
+    const images = parts.filter(part => part.type === 'image_url');
+    assert.equal(images.length, 1);
+    assert.match(images[0].image_url.url, /^data:image\/jpeg;base64,/);
+    const jpeg = Buffer.from(images[0].image_url.url.split(',')[1], 'base64');
+    assert.deepEqual([...jpeg.subarray(0, 3)], [0xff, 0xd8, 0xff]);
+    assert.ok(parts.some(part => part.type === 'text' && /frameIndex=0, timestampSeconds=0/.test(part.text)));
+    assert.equal(JSON.stringify(request.body).includes('原帖作者的说法'), false);
+
+    const article = await service.get({ id: first.record_id, contentLimit: 100000 });
+    assert.equal(article.source_url, url);
+    assert.ok(article.content.includes(postText));
+    assert.ok(article.content.includes(output.ocr[0].text));
+    assert.ok(article.content.includes(output.summary));
+    assert.match(article.content, /视频已归档、无可信转写/);
+    assert.match(article.content, /画面文字识别（来源：抽样帧 OCR/);
+    assert.match(article.content, /视觉总结（模型生成：deepseek-flash）/);
+    assert.match(article.content, /不是语音转写/);
+    assert.equal(article.content.includes(webText), false);
+    assert.equal(article.content.includes('普通归档描述不应覆盖'), false);
+    const scrapeData = JSON.parse(await fs.readFile(first.scrapeOutputPath, 'utf8')).data;
+    assert.equal(Object.hasOwn(scrapeData, 'subtitles'), false);
+    assert.deepEqual(scrapeData.transcript_segments, []);
+    assert.deepEqual(scrapeData.original_post, { text: postText, sourceUrl: url, source: 'platform-description' });
+    assert.deepEqual(scrapeData.content_sources.map(source => source.kind), ['original_post', 'frame_ocr', 'visual_summary']);
+    assert.equal(scrapeData.content_sources[0].text, postText);
+    assert.equal(scrapeData.content_sources[0].extraction, 'platform-description');
+    assert.equal(scrapeData.content_sources[1].rows[0].timestampSeconds, 0);
+    assert.equal(scrapeData.content_sources[2].model, 'deepseek-flash');
+    assert.deepEqual(scrapeData.visual_analysis.frames, [{ frameIndex: 0, timestampSeconds: 0 }]);
+    assert.equal(scrapeData.visual_analysis.status, 'succeeded');
+    assert.equal(scrapeData.visual_analysis.summary, output.summary);
+    assert.deepEqual(first.videoArchive.contentSources, scrapeData.content_sources);
+
+    // Polling takes a different routing path; it must retain the archived original
+    // and reuse the identical visual evidence without another model request.
+    const second = await service.collect({ url, noSummary: true, videoTask: { taskId: archivedTask.taskId } });
+    assert.equal(second.record_id, first.record_id);
+    assert.equal(second.existed, true);
+    assert.equal(second.cacheHit, true);
+    assert.equal(second.updated, false);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(JSON.parse(await fs.readFile(second.scrapeOutputPath, 'utf8')).data, scrapeData);
+
+    // A store failure occurs after visual analysis. Preserve that completed stage
+    // through the service boundary so a retry can reuse evidence already obtained.
+    const invalidDbPath = path.join(dir, 'directory-instead-of-database');
+    await fs.mkdir(invalidDbPath);
+    const unavailableStore = createKnowledgeService({ ...options, dbPath: invalidDbPath, vision });
+    await assert.rejects(() => unavailableStore.collect({ url, noSummary: true, videoTask: { taskId: archivedTask.taskId } }), error => {
+        assert.ok(typeof error.code === 'string' && error.code.length > 0);
+        assert.equal(typeof error.retryable, 'boolean');
+        assert.deepEqual(error.videoTask, {
+            taskId: archivedTask.taskId, videoId: archivedTask.result.videoId,
+            status: 'archived', archiveStatus: 'archived', transcriptStatus: 'unavailable', visualStatus: 'complete',
+            transcriptError: archivedTask.result.transcriptError,
+        });
+        return true;
+    });
+    assert.deepEqual(await fs.readdir(invalidDbPath), []);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(JSON.parse(await fs.readFile(first.scrapeOutputPath, 'utf8')).data, scrapeData);
+
+    // Archive metadata has priority over potentially translated web extraction.
+    // Only when both archived original fields are empty may the web post be used.
+    for (const [index, description, expectedText, source] of [
+        [235, '从归档描述恢复的中文原文', '从归档描述恢复的中文原文', 'platform-description'],
+        [236, '', webText, 'web-post'],
+    ]) {
+        const fallbackUrl = `https://x.com/example/status/${index}`;
+        const fallbackCache = resolveScrapePaths(fallbackUrl, options.workDir);
+        await fs.mkdir(fallbackCache.postDir, { recursive: true });
+        await fs.writeFile(fallbackCache.outputPath, JSON.stringify({ error: 0, data: {
+            source_url: fallbackUrl, title: '原帖回退测试', content: webText, video_urls: ['https://video.example/fixture.mp4'],
+        } }));
+        await response({ ...archivedTask, result: {
+            ...archivedTask.result, sourceUrl: fallbackUrl, assetDir, mediaPath, durationSec: 0.5,
+            description, originalPost: { text: '', sourceUrl: fallbackUrl, source: 'platform-description' },
+        } });
+        const fallback = await service.collect({ url: fallbackUrl, noSummary: true });
+        const fallbackData = JSON.parse(await fs.readFile(fallback.scrapeOutputPath, 'utf8')).data;
+        assert.deepEqual(fallbackData.original_post, { text: expectedText, sourceUrl: fallbackUrl, source });
+        assert.equal(fallbackData.content_sources[0].text, expectedText);
+        assert.equal(fallbackData.content_sources[0].extraction, source);
+        const saved = await service.get({ id: fallback.record_id, contentLimit: 100000 });
+        assert.ok(saved.content.includes(expectedText));
+        if (description) assert.equal(saved.content.includes(webText), false);
+        const polled = await service.collect({ url: fallbackUrl, noSummary: true, videoTask: { taskId: archivedTask.taskId } });
+        assert.equal(polled.record_id, fallback.record_id);
+        assert.equal(polled.cacheHit, true);
+        assert.equal(requests.length, index - 233);
+    }
+});
+
+function assertArchivedVisualFailure(error) {
+    assert.ok(typeof error.code === 'string' && error.code.length > 0);
+    assert.equal(typeof error.retryable, 'boolean');
+    assert.deepEqual(error.videoTask, {
+        taskId: archivedTask.taskId, videoId: archivedTask.result.videoId,
+        status: 'archived', archiveStatus: 'archived', transcriptStatus: 'unavailable', visualStatus: 'failed',
+        transcriptError: archivedTask.result.transcriptError,
+    });
+}
+
+test('missing archived media preserves archive facts across service errors without storing an article', async t => {
+    const { dir, response, options } = await fixture(t);
+    const assetDir = path.join(dir, 'assets');
+    await fs.mkdir(assetDir);
+    await response({ ...archivedTask, result: {
+        ...archivedTask.result, assetDir, mediaPath: path.join(assetDir, 'missing.mp4'),
+    } });
+    const service = createKnowledgeService(options);
+    await assert.rejects(() => service.collect({ url: task.result.sourceUrl, noSummary: true }), error => {
+        assertArchivedVisualFailure(error);
+        assert.equal(error.retryable, false);
+        return true;
+    });
+    await assert.rejects(() => fs.access(options.dbPath), { code: 'ENOENT' });
+    await assert.rejects(() => fs.access(path.join(options.workDir, 'scrape', 'video-archive')), { code: 'ENOENT' });
+});
+
+test('remote visual service failures remain retryable and retain archive facts without false collection success', { timeout: 30000 }, async t => {
+    const { dir, response, options } = await fixture(t);
+    const assetDir = path.join(dir, 'assets');
+    const mediaPath = path.join(assetDir, 'video.mp4');
+    await fs.mkdir(assetDir);
+    await execute('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=4:d=0.5',
+        '-c:v', 'mpeg4', '-q:v', '5', '-an', mediaPath], { timeout: 10000 });
+    let calls = 0;
+    const server = http.createServer(async (req, res) => {
+        for await (const _ of req) { /* Read the complete request before responding. */ }
+        calls++;
+        res.writeHead(503, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Fixture visual gateway is temporarily unavailable' } }));
+    });
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+    t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+    await response({ ...archivedTask, result: { ...archivedTask.result, assetDir, mediaPath } });
+    const service = createKnowledgeService({ ...options, vision: {
+        model: 'deepseek-flash', reasoningEffort: 'low', apiKey: 'fixture-vision-key',
+        baseURL: `http://127.0.0.1:${server.address().port}/v1`, proxy: '', timeoutMs: 5000, maxRetries: 0,
+    } });
+    await assert.rejects(() => service.collect({ url: task.result.sourceUrl, noSummary: true }), error => {
+        assertArchivedVisualFailure(error);
+        assert.equal(error.code, 'VIDEO_VISION_PROVIDER');
+        assert.equal(error.retryable, true);
+        return true;
+    });
+    assert.equal(calls, 1);
+    await assert.rejects(() => fs.access(options.dbPath), { code: 'ENOENT' });
+    await assert.rejects(() => fs.access(path.join(options.workDir, 'scrape', 'video-archive')), { code: 'ENOENT' });
+    await assert.rejects(() => fs.access(path.join(options.workDir, 'video-vision')), { code: 'ENOENT' });
 });

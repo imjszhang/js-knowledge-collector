@@ -8,8 +8,8 @@
 - X 普通帖子仍走网页提取；发现视频媒体、链接包含 `/video/` 或明确指定 `video:true` 时进入视频流程。
 - 其他视频站可以显式传 `video:true`，实际能否下载取决于 yt-dlp 对该来源的支持和登录条件。不会承诺所有网站可用。
 - 本地 `mp4/webm/mkv/mov` 可由本机 CLI/MCP 入队；飞书入口仍只接受 HTTP(S) 链接，不接受远端消息指定本地路径。
-- 优先复用字幕，无字幕时使用 archive 配置的 Whisper。无有效文本不能把视频简介当成视频正文入库。
-- 本阶段不分析画面，不做 OCR、抽帧理解或视觉摘要。无语音且无字幕的视频会明确失败。
+- 优先复用字幕，无字幕时使用 archive 配置的 Whisper。媒体下载成功，但没有语音、没有可用分段或转写可信度不足时，archive 返回独立终态 `archived`，含义为“视频已归档、无可信转写”；正文及语音分段为空，保留具体转写原因。下载故障、转写服务不可用或质量证据无法验证仍按原错误处理。
+- Collector 收到上述终态后，用远程视觉接口对抽样画面执行 OCR 和视觉总结，再走摘要及入库。原帖文字原样保留，单独标注为作者提供的来源资料；OCR、模型视觉总结与字幕／语音转写分别标明来源，不能相互冒充。
 - 视频号依赖已有下载器、已登录微信及兼容窗口连接；连接不可用时保留等待状态。
 
 ## 安装与配置
@@ -20,6 +20,18 @@
 {
   "worker": { "mode": "scheduled" },
   "schedule": { "enabled": true, "notify": true, "intervalMinutes": 30 },
+  "llm": {
+    "baseURL": "https://gateway.example/v1",
+    "model": "deepseek-flash",
+    "reasoningEffort": "low",
+    "maxTokens": 8192
+  },
+  "vision": {
+    "model": "deepseek-flash",
+    "reasoningEffort": "low",
+    "maxTokens": 8192,
+    "maxFrames": 12
+  },
   "videoArchive": {
     "enabled": true,
     "repoPath": "/absolute/yt-study-archive",
@@ -29,6 +41,8 @@
   }
 }
 ```
+
+将 `llm.baseURL` 替换为实际远程网关，并通过 `LLM_API_KEY` 或私有配置提供密钥。`llm` 用于文本摘要，`vision` 用于图片输入的 OCR／视觉总结；两者分别选择模型和推理强度。`vision` 默认继承 `llm` 的网关、密钥及代理，也可覆盖 `vision.baseURL/apiKey/proxy`，默认模型为 `deepseek-flash`、推理强度为 `low`。当前部署的文本摘要也已改为远程 `deepseek-flash` / `low` / `maxTokens:8192`。配置 `vision.enabled:false` 会明确报告视觉未启用，并保留已归档事实。此配置不替换 ASR。
 
 如果 archive 使用自定义配置文件，另填 `videoArchive.configPath`；可通过 `nodePath` 固定 Node 可执行文件。archive 的下载代理、cookies、视频号连接及 Whisper 地址/凭证保留在 archive 自己的配置中。配置含凭证时不提交 Git。当前部署沿用中文转写 `language: "zh"`；英文等可设为 `en` 等明确语言。`auto` 会省略语言参数，是否自动检测取决于 ASR 后端；当前本机 Whisper 后端省略时仍默认中文，不能当作多语言自动检测。
 
@@ -66,10 +80,11 @@ node cli/knowledge.js job-status JOB_ID
 
 1. `pending`：等待下一批。
 2. `retry_wait` + `stage: waiting_video`：已交给 archive，`videoTask.taskId` 是持久化关联；此等待不消耗失败额度。
-3. archive 完成后，下一个批次取回正文，走原摘要、入库和 Flomo 检查点。
-4. 真正失败保留错误；Flomo 仅在 HTTP 2xx 且业务码 `code:0` 时确认成功。`result.flomoReceipt` 保存 HTTP 状态、业务码、回执时间及可用的消息/memo ID；非零业务码、无效响应或发送中断保留不确定状态，不自动重发。
+3. archive 返回 `succeeded` 时，下一个批次取回可信转写；返回 `archived` 时，保留“视频已归档、无可信转写”并执行 OCR／视觉总结。可用内容随后走摘要、入库和 Flomo 检查点。
+4. 视觉完成记录 `videoTask.visualStatus:complete`，其 `videoTask.status` 仍为 `archived`。视觉处理失败记录 `visualStatus:failed`，保留 archive 任务 ID、视频 ID、归档状态与错误；采集任务按错误是否可重试进入重试或失败，不删除视频，也不把原帖简介当作转写成功。
+5. 真正失败保留错误；Flomo 仅在 HTTP 2xx 且业务码 `code:0` 时确认成功。`result.flomoReceipt` 保存 HTTP 状态、业务码、回执时间及可用的消息/memo ID；非零业务码、无效响应或发送中断保留不确定状态，不自动重发。
 
-批次可以完成且仍有视频处理中。通知区分 `waiting`、成功、失败和真正的重试，不能把“已提交视频任务”报告成“采集完成”。完成时同步 `videoTask.status:succeeded`，通知优先采用已保存的转写结果；旧记录可依据匹配任务 ID 的完成结果展示当前状态，不再沿用初始 `queued`。批次快照保留当时状态，后续批次再报告完成结果，不改写历史等待记录。新链接和等待中的视频都由后续冻结批次领取，不在同一批内循环等待。
+批次可以完成且仍有视频处理中。通知区分 `waiting`、成功、失败和真正的重试，不能把“已提交视频任务”报告成“采集完成”。完成时同步 `videoTask.status:succeeded` 或 `archived` 及相应视觉状态，通知优先采用已保存结果；旧记录可依据匹配任务 ID 的完成结果展示当前状态，不再沿用初始 `queued`。`archiveStatus:archived` 表示媒体已归档；还需结合 `transcriptStatus:unavailable` 才能判断无可信转写，可信转写的 `transcriptStatus` 为 `available`。批次快照保留当时状态，后续批次再报告完成结果，不改写历史等待或失败记录。新链接和等待中的视频都由后续冻结批次领取，不在同一批内循环等待。
 
 archive 查询：
 
@@ -77,6 +92,12 @@ archive 查询：
 node cli/yt.js prepare-status TASK_ID --json
 ```
 
-取消 collector 等待任务会停止后续入库和推送，但不删除 archive 资料，也不强行中止其他使用者可能共享的下载。重复提交复用 archive 任务/媒体；collector `force` 不等于强制重新下载视频。需要修复 archive 终态失败时，先修复来源条件，再用 archive 的 `prepare SOURCE --force --json` 重置该来源对应任务（保留同样的语言/画质参数），然后通过已有队列管理恢复采集任务。
+取消 collector 等待任务会停止后续入库和推送，但不删除 archive 资料，也不强行中止其他使用者可能共享的下载。重复提交复用 archive 任务和媒体；`archived` 是终态，查询或重复提交不会自动重跑转写。collector 的 `force` 可刷新采集内容并跳过视觉缓存，不等于强制重新下载或重跑 ASR；`forceSummary` 只刷新文本摘要。需要重新评估 archive 的失败或 `archived` 终态时，先修复来源条件，再用 archive 的 `prepare SOURCE --force --json` 重置同一任务（保留相同语言／画质参数），然后通过已有队列管理恢复采集。读取旧状态不会迁移或改写旧失败任务。
 
-知识正文保留转写及归档 ID/来源；结构化时间戳片段存放于采集缓存和 archive 转写文件。大视频留在 archive，不复制进知识库或 Flomo。
+## OCR、视觉总结与来源记录
+
+视觉流程使用本机 ffprobe／ffmpeg 读取归档并抽取画面，将图片交给远程 `vision` 接口。`vision.maxFrames` 可设为 1–12，默认最多 12 帧，短视频会减少帧数。画面在整段时长中均匀抽样并保留实际采样时间戳；这不是逐帧分析，可能遗漏帧间出现的文字、动作和短暂场景。OCR 可能有误，没有清晰文字时会保留“未识别出清晰文字”的结果；视觉总结只依据可见画面，不据此推断声音、旁白、作者意图或画面外事实。
+
+原帖文字优先使用 archive 保存的平台原文：先取 `originalPost.text`，再取 `description`；两者均缺失时才回退到初次网页提取或其缓存，避免网页翻译覆盖平台原文。原始文本不经模型改写。正文分列“原帖文字”“画面文字识别”“视觉总结”“画面观察”及局限说明。结构化采集记录保存 `original_post`、`content_sources`、`visual_analysis`、`video_archive` 和空的 `transcript_segments`；原帖来源标为 `web-post` 或 `platform-description`，OCR 和视觉总结另带模型、媒体 SHA256、生成时间与对应帧时间戳。可信字幕／语音路径仍保存转写和结构化语音分段。
+
+视觉缓存保存在 collector 工作目录的 `video-vision` 下，绑定媒体 SHA256、模型、推理强度、网关标识、抽帧方案、原帖文字和来源；命中缓存可复用结果，失效或无效缓存重新分析。摘要有独立缓存，模型切换不会自动重生成已保存摘要。显式重跑产生新结果，旧批次快照及已确认的 Flomo 回执保持原事实，不因模型或状态升级重发。大视频留在 archive，不复制进知识库或 Flomo。

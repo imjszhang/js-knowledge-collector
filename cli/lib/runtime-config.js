@@ -21,7 +21,7 @@ export function resolveRuntimeConfig(overrides = {}, env = process.env) {
         catch { throw configError(`Cannot parse configuration: ${configPath}`); }
         if (!file || Array.isArray(file) || typeof file !== 'object') throw configError('Configuration must be an object');
     } else if (overrides.configPath || env.KNOWLEDGE_CONFIG) throw configError(`Configuration does not exist: ${configPath}`);
-    for (const key of ['remote', 'llm', 'browser', 'flomo', 'worker', 'schedule', 'videoArchive']) {
+    for (const key of ['remote', 'llm', 'vision', 'browser', 'flomo', 'worker', 'schedule', 'videoArchive']) {
         for (const value of [file[key], overrides[key]]) {
             if (value !== undefined && (!value || Array.isArray(value) || typeof value !== 'object')) throw configError(`${key} must be an object`);
         }
@@ -69,6 +69,11 @@ export function resolveRuntimeConfig(overrides = {}, env = process.env) {
     }
     if (typeof videoArchive.language !== 'string' || !/^(?:auto|[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)$/.test(videoArchive.language)) throw configError('videoArchive.language must be auto or a language code');
     if (videoArchive.enabled && !videoArchive.repoPath) throw configError('videoArchive.enabled requires videoArchive.repoPath');
+    const llm = { ...file.llm, ...clean({ baseURL: env.LLM_API_BASE_URL, apiKey: env.LLM_API_KEY, model: env.LLM_API_MODEL, reasoningEffort: env.LLM_REASONING_EFFORT, proxy: env.LLM_HTTP_PROXY ?? env.LLM_PROXY }), ...clean(overrides.llm) };
+    const vision = { ...llm, model: 'deepseek-flash', reasoningEffort: 'low', ...file.vision, ...clean(overrides.vision) };
+    for (const [name, options] of [['llm', llm], ['vision', vision]]) {
+        if (options.reasoningEffort !== undefined && !['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(options.reasoningEffort)) throw configError(`${name}.reasoningEffort is invalid`);
+    }
     return {
         configPath, dataDir,
         dbPath: resolvePath('dbPath', 'DB_PATH', path.join(dataDir, 'data.db')),
@@ -76,7 +81,7 @@ export function resolveRuntimeConfig(overrides = {}, env = process.env) {
         exportDir: resolvePath('exportDir', 'KNOWLEDGE_EXPORT_DIR', path.join(dataDir, 'exports')),
         jobsDbPath: resolvePath('jobsDbPath', 'KNOWLEDGE_JOBS_DB_PATH', path.join(dataDir, 'jobs.db')),
         remote, worker, schedule, videoArchive,
-        llm: { ...file.llm, ...clean({ baseURL: env.LLM_API_BASE_URL, apiKey: env.LLM_API_KEY, model: env.LLM_API_MODEL, proxy: env.LLM_HTTP_PROXY ?? env.LLM_PROXY }), ...clean(overrides.llm) },
+        llm, vision,
         flomo,
         browser: { ...file.browser, ...clean({ serverUrl: env.JS_EYES_WS_URL, modulePath: env.JS_EYES_MODULE_PATH }), ...clean(overrides.browser) },
     };

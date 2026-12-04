@@ -63,12 +63,22 @@ export async function prepareVideo(input, config, { videoTask, executeFile = exe
         throw failure(error.code || 'VIDEO_ARCHIVE_FAILED', error.message || '视频归档接口执行失败。', error.retryable === true);
     }
     const task = envelope.data;
-    if (!task || typeof task.taskId !== 'string' || !['queued', 'running', 'waiting', 'succeeded', 'failed'].includes(task.status)) {
+    if (!task || typeof task.taskId !== 'string' || !['queued', 'running', 'waiting', 'succeeded', 'archived', 'failed'].includes(task.status)) {
         throw failure('VIDEO_ARCHIVE_PROTOCOL', '视频归档接口返回了无效任务状态。');
     }
     if (task.status === 'failed') {
         const error = task.error || {};
         throw failure(error.code || 'VIDEO_PREPARATION_FAILED', error.message || '视频下载或转写失败；请查看归档任务。', false);
+    }
+    if (task.status === 'archived') {
+        const result = task.result;
+        if (!result || typeof result.videoId !== 'string' || result.archiveStatus !== 'archived'
+            || result.transcriptStatus !== 'unavailable' || result.text !== '' || !Array.isArray(result.segments) || result.segments.length
+            || !['TRANSCRIPT_NO_SPEECH', 'TRANSCRIPT_EMPTY', 'TRANSCRIPT_LOW_CONFIDENCE'].includes(result.transcriptError?.code)
+            || typeof result.assetDir !== 'string' || !path.isAbsolute(result.assetDir)) {
+            throw failure('VIDEO_ARCHIVE_PROTOCOL', '无可信转写的归档结果缺少有效来源与资产信息。');
+        }
+        return { ...result, taskId: task.taskId };
     }
     if (task.status !== 'succeeded') {
         throw Object.assign(failure('VIDEO_PENDING', task.status === 'waiting' ? '视频任务正在等待下载连接或重试，后续批次继续检查。' : '视频正在下载或转写，后续批次继续检查。', true), {

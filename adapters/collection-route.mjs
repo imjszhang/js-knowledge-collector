@@ -17,6 +17,9 @@ export function batchReport(batch, { sanitize = value => value } = {}) {
     if (!batch || batch.status !== 'completed') throw new Error('Only completed batches can be reported');
     const items = (batch.items ?? []).slice(0, 100).map(item => {
         const job = item.snapshot ?? item.job ?? item;
+        const video = job.result?.videoArchive ?? job.videoTask;
+        const archived = video?.transcriptStatus === 'unavailable'
+            && (video?.archiveStatus === 'archived' || video?.status === 'archived');
         return {
             id: job.id ?? item.jobId,
             url: job.target ?? job.input?.url ?? null,
@@ -24,7 +27,14 @@ export function batchReport(batch, { sanitize = value => value } = {}) {
             stage: job.stage ?? null,
             // A saved transcript result is newer than the initial submission
             // checkpoint retained by older queue rows and frozen batch snapshots.
-            videoStatus: job.result?.videoArchive?.transcriptSource ? 'succeeded' : job.videoTask?.status ?? null,
+            videoStatus: archived ? 'archived' : job.result?.videoArchive?.transcriptSource ? 'succeeded' : job.videoTask?.status ?? null,
+            ...(archived ? {
+                videoStatusLabel: '视频已归档、无可信转写',
+                transcriptStatus: 'unavailable',
+                transcriptErrorCode: video.transcriptError?.code ?? null,
+                visualStatus: video.visualStatus ?? null,
+                contentSources: video.contentSources ?? [],
+            } : {}),
             title: job.result?.title ?? null,
             recordId: job.result?.record_id ?? null,
             summaryStatus: job.result?.summaryStatus ?? null,

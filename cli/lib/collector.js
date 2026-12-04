@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { isVideoInput, prepareVideo } from './video-archive.js';
+import { analyzeArchivedVideo } from './video-vision.js';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { scrape, detectRuleName, resolveScrapePaths, downloadMediaForData, needsMediaDownload } from './scraper.js';
@@ -154,9 +155,33 @@ async function finishCollection(url, scrapeResult, scrapeOutputPath, cacheHit, o
     };
 }
 
-/** Import the complete transcript through the same summary/persistence pipeline as articles. */
+/** Import trusted transcripts or explicitly sourced visual evidence into the article pipeline. */
 async function collectArchivedVideo(input, options) {
     const video = await prepareVideo(input, options.videoArchive, { videoTask: options.videoTask });
+    // Platform metadata retains the author's original language. Browser extraction
+    // may be auto-translated, so only use it when the archive has no source text.
+    let post = video.originalPost?.text ? video.originalPost
+        : video.description ? { text: video.description, sourceUrl: video.sourceUrl || input, source: 'platform-description' }
+            : options.originalPost;
+    if (!post && /^https?:/i.test(input)) {
+        try {
+            const cached = JSON.parse(await fs.readFile(resolveScrapePaths(input, options.workDir).outputPath, 'utf8'));
+            if (cached.data?.source_url === input) post = { text: cached.data.content || cached.data.description || '', sourceUrl: input, source: 'web-post' };
+        } catch { /* No initial web extraction for explicit video input. */ }
+    }
+    if (post?.text) video.originalPost = post;
+    let visual;
+    if (video.archiveStatus === 'archived' && video.transcriptStatus === 'unavailable') {
+        try {
+            visual = await analyzeArchivedVideo(video, { vision: options.vision, workDir: options.workDir, force: options.force });
+        } catch (error) {
+            // Keep archive facts visible even when visual analysis cannot complete.
+            error.code ||= 'VIDEO_VISION_FAILED';
+            if (typeof error.retryable !== 'boolean') error.retryable = false;
+            error.videoTask = { taskId: video.taskId, videoId: video.videoId, status: 'archived', archiveStatus: 'archived', transcriptStatus: 'unavailable', visualStatus: 'failed', ...(video.transcriptError ? { transcriptError: video.transcriptError } : {}) };
+            throw error;
+        }
+    }
     const archivedSource = video.sourceUrl || input;
     const sourceUrl = isLocalPath(archivedSource) ? pathToFileURL(resolveFilePath(archivedSource)).href : archivedSource;
     const key = createHash('sha256').update(`${video.videoId}\n${sourceUrl}`).digest('hex');
@@ -165,31 +190,49 @@ async function collectArchivedVideo(input, options) {
     const reference = {
         taskId: video.taskId, videoId: video.videoId, platform: video.platform,
         sourceUrl, transcriptSource: video.transcriptSource, lang: video.lang,
+        archiveStatus: video.archiveStatus || 'succeeded',
+        transcriptStatus: video.transcriptStatus || 'available',
+        ...(video.transcriptError ? { transcriptError: video.transcriptError } : {}),
+        ...(visual ? { visualStatus: 'complete', contentSources: visual.contentSources } : {}),
         ...(video.assetDir ? { assetDir: video.assetDir } : {}),
     };
     // Existing stores have a fixed article schema. Preserve durable provenance in
     // the article body as well as structured scrape JSON and queue result.
     const provenance = [
         '\n\n---', `视频归档 ID: ${video.videoId}`, `原始来源: ${sourceUrl}`,
-        `文本来源: ${video.transcriptSource || 'transcript'}${video.lang ? ` (${video.lang})` : ''}`,
+        `文本来源: ${visual ? '原帖文字 / 画面 OCR / 模型视觉总结（非语音转写）' : video.transcriptSource || 'transcript'}${video.lang ? ` (${video.lang})` : ''}`,
+        ...(visual ? ['视频状态: 视频已归档、无可信转写'] : []),
         ...(video.assetDir ? [`归档资产: ${pathToFileURL(video.assetDir).href}`] : []),
     ].join('\n');
+    const postText = video.originalPost?.text || video.description || '';
+    const content = visual?.text || `${postText ? `## 原帖文字（来源：原始平台，作者陈述）\n${postText}\n\n` : ''}## 字幕／语音转写\n${video.text.trim()}`;
     const scrapeResult = { error: 0, data: {
         title: video.title || video.videoId, source_url: sourceUrl,
-        description: video.description || '', content: video.text.trim() + provenance,
-        subtitles: { [video.lang || 'und']: video.text.trim() },
+        description: postText, content: content + provenance,
+        original_post: video.originalPost || { text: postText, sourceUrl, source: 'platform-description' },
+        content_sources: visual?.contentSources || [{ type: 'original-post', sourceUrl }, { type: 'transcript', source: video.transcriptSource }],
+        ...(visual ? { visual_analysis: visual.visualAnalysis } : { subtitles: { [video.lang || 'und']: video.text.trim() } }),
         video_archive: reference, transcript_segments: video.segments || [],
     } };
-    let cacheHit = false;
     try {
-        const previous = JSON.parse(await fs.readFile(outputPath, 'utf8'));
-        cacheHit = !options.force && previous.data?.content === scrapeResult.data.content && previous.data?.title === scrapeResult.data.title;
-    } catch { /* First collection, or invalid old cache. */ }
-    await fs.mkdir(path.dirname(outputPath), { recursive: true });
-    const temp = `${outputPath}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(temp, JSON.stringify(scrapeResult, null, 2));
-    await fs.rename(temp, outputPath);
-    return finishCollection(sourceUrl, scrapeResult, outputPath, cacheHit, options);
+        let cacheHit = false;
+        try {
+            const previous = JSON.parse(await fs.readFile(outputPath, 'utf8'));
+            cacheHit = !options.force && previous.data?.content === scrapeResult.data.content && previous.data?.title === scrapeResult.data.title;
+        } catch { /* First collection, or invalid old cache. */ }
+        await fs.mkdir(path.dirname(outputPath), { recursive: true });
+        const temp = `${outputPath}.${process.pid}.${Date.now()}.tmp`;
+        await fs.writeFile(temp, JSON.stringify(scrapeResult, null, 2));
+        await fs.rename(temp, outputPath);
+        return await finishCollection(sourceUrl, scrapeResult, outputPath, cacheHit, options);
+    } catch (error) {
+        if (visual) {
+            error.code ||= 'VIDEO_COLLECTION_FAILED';
+            if (typeof error.retryable !== 'boolean') error.retryable = false;
+            error.videoTask = { taskId: video.taskId, videoId: video.videoId, status: 'archived', archiveStatus: 'archived', transcriptStatus: 'unavailable', visualStatus: 'complete', ...(video.transcriptError ? { transcriptError: video.transcriptError } : {}) };
+        }
+        throw error;
+    }
 }
 
 /** Collect one HTTP(S) URL. workDir is the cache root, browser.useBrowser overrides legacy auto-detection. */
@@ -226,7 +269,7 @@ export async function collectUrl(url, options = {}) {
         await fs.writeFile(scrapeOutputPath, JSON.stringify(scrapeResult, null, 2), 'utf-8');
     }
     // X status URLs can be text-only. Route only after media is actually observed.
-    if (options.videoArchive?.enabled && isVideoInput(url, { ...options, data: scrapeResult?.data })) return collectArchivedVideo(url, options);
+    if (options.videoArchive?.enabled && isVideoInput(url, { ...options, data: scrapeResult?.data })) return collectArchivedVideo(url, { ...options, originalPost: { text: scrapeResult.data.content || scrapeResult.data.description || '', sourceUrl: url, source: 'web-post' } });
     return finishCollection(url, scrapeResult, scrapeOutputPath, cacheHit, options);
 }
 

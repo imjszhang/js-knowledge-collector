@@ -283,3 +283,36 @@ test('continuous video polling has a durable delay and preserves a sanitized tas
     assert.equal(waiting.error, null);
     assert.equal((await runWorker({ config, once: true })).processed, 0);
 });
+
+test('visual failures retain the archived video across bounded retries before any article exists', async t => {
+    const { config, store } = await fixture(t);
+    config.worker.leaseMs = 30000;
+    config.llm = { apiKey: 'private-vision-key' };
+    const { job } = await store.enqueue({ url: 'https://example.com/video-visual-failure', video: true, flomo: true }, { maxAttempts: 2 });
+    const videoTask = { taskId: 'archived-task', videoId: 'archived-video', status: 'archived',
+        archiveStatus: 'archived', transcriptStatus: 'unavailable', visualStatus: 'failed',
+        transcriptError: { code: 'TRANSCRIPT_LOW_CONFIDENCE', message: 'private-vision-key' } };
+    const report = await runWorker({ config, once: true, collect: async () => {
+        throw Object.assign(new Error('Visual provider unavailable'), { code: 'VIDEO_VISUAL_FAILED', retryable: true, videoTask });
+    }, sendFlomo: async () => { assert.fail('No article was stored'); } });
+    assert.equal(report.retrying, 1);
+    const waiting = await store.get(job.id);
+    const expectedTask = { ...videoTask, transcriptError: { ...videoTask.transcriptError, message: '[REDACTED]' } };
+    assert.deepEqual(waiting.videoTask, expectedTask);
+    assert.equal(waiting.result, null);
+    assert.equal(waiting.attempts, 1);
+    assert.deepEqual(JSON.parse((await store._get('SELECT video_task_json FROM collection_jobs WHERE id=?', [job.id])).video_task_json), expectedTask);
+    await delay(Math.max(0, waiting.availableAt - Date.now()) + 5);
+    const retried = await runWorker({ config, once: true, collect: async input => {
+        assert.deepEqual(input.videoTask, expectedTask);
+        // Even a later error without archive metadata retains the saved reference.
+        throw Object.assign(new Error('Still unavailable'), { code: 'VIDEO_VISUAL_FAILED', retryable: true });
+    } });
+    assert.equal(retried.failed, 1);
+    const failed = await store.get(job.id);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.attempts, 2);
+    assert.equal(failed.result, null);
+    assert.deepEqual(failed.videoTask, expectedTask);
+    assert.equal((await runWorker({ config, once: true })).processed, 0);
+});
