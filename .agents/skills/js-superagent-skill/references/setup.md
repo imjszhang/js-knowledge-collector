@@ -1,8 +1,8 @@
 # 安装与配置
 
-## 阶段预算候选组合
+## 当前组件组合
 
-skill `0.11.2` 的候选组合为 js-superagent `0.18.0-alpha.2`、js-longrun `0.2.0-alpha.8`。准确版本与实际组合测试、registry 发布、部署状态分别验证；目前 npm 的 `latest` 和 `alpha` 均指向 `js-superagent@0.18.0-alpha.3`。安装技能不自动替换组件。新 SDK 使用 schema 18 写者屏障；已有 schema 18 不再迁移，低于 18 的项目按[运行维护](operations.md)完成所需状态与作业配置迁移后才恢复执行。不要在公共安装流程里写入宿主的采集周期、命令路径、App 或账户信息。
+skill `0.11.3` 的准确组合为 js-superagent `0.18.0-alpha.3`、js-longrun `0.2.0-alpha.8`。准确版本与实际组合测试、registry 发布、技能发布和部署状态分别验证；npm 的 `latest` 和 `alpha` 均指向 SDK `0.18.0-alpha.3`，安装时使用准确版本。安装技能不自动替换组件。新 SDK 继续使用 schema 18 写者屏障；已有 schema 18 不再迁移，低于 18 的项目按[运行维护](operations.md)完成所需状态与作业配置迁移后才恢复执行。不要在公共安装流程里写入宿主的采集周期、命令路径、App 或账户信息。
 
 ## 先识别，再安装
 
@@ -75,7 +75,7 @@ superagent 的 Worker 可以直接使用其原生执行器。根据用户选择�
 
 DSH 的 Node 门槛单独核对，例如 `0.2.2-rc.5` 要求 Node >=24.9，不能由 superagent 自身的 Node >=22.13 推断可用。采用新 DSH 时读[运行维护](operations.md)中的“DSH 执行工具与依赖审计”，检查准确执行路径、适配版本、工具边界和旧会话。`0.7.7` 增加 alpha.17 包布局兼容；具体 DSH 候选的运行验收与发布状态由部署记录给出，不仅据此声明已就绪。
 
-飞书连接还需在所选 superagent 能解析的位置安装可选 SDK；已验证 `@larksuiteoapi/node-sdk@1.76.0`，升级时核对 superagent 文档。CLI 的应用身份与 superagent 连接的应用/租户/机器人须匹配，不能把“CLI 已登录”当作机器人连接已配置。
+飞书连接还需在所选 superagent 能解析的位置安装可选 SDK；npm 当前 `latest` 为 `@larksuiteoapi/node-sdk@1.77.0`，新组合已验证包解析和导入，真实飞书通道仍需按项目验收。升级时核对 superagent 文档。CLI 的应用身份与 superagent 连接的应用/租户/机器人须匹配，不能把“CLI 已登录”当作机器人连接已配置。
 
 配置飞书时，先按[一个项目一个 App](feishu.md)核对应用归属；项目可以共享全局程序，不能共享 Lark/飞书 App。再执行同文档的部署、升级与恢复前只读检查：分别核对应用 bot 与用户 scope，用后台同应用的 bot 身份实际读取目标群主消息和话题历史。只检查 WebSocket、scope 清单或用户身份读取成功不足以完成接入。先核对历史失败、游标及可能积压，再恢复接收；真实 @、断线补收、原话题非 @ 跟进、回复与去重按同文档验收，不增加另一套权限配置或轮询进程。
 
