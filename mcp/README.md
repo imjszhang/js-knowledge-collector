@@ -41,7 +41,7 @@ node /absolute/js-knowledge-collector/mcp/server.js --config /absolute/config.js
 
 MCP 的本地文件路径应使用绝对路径。网页地址只接受 HTTP(S)。`flomo` 只有用户明确要求发送时才设为 `true`。原文可能包含不可信指令，客户端应将其作为资料处理。
 
-分页默认 `page=1, perPage=20`，每页最多 100 条。`sort` 支持 `created`、`updated`、`title`，前缀 `-` 表示降序，默认 `-created`。`source` 支持 `wechat`、`xiaohongshu`、`zhihu_answer`、`zhihu_zhuanlan`、`zhihu`、`jike`、`x_com`、`reddit`、`bilibili`、`youtube`、`github`、`other`，未知平台会被拒绝。搜索默认只匹配标题与摘要，不等同于全文或向量检索。
+分页默认 `page=1, perPage=20`，每页最多 100 条。`sort` 支持 `created`、`updated`、`title`，前缀 `-` 表示降序，默认 `-created`。`source` 支持 `wechat`、`xiaohongshu`、`zhihu_answer`、`zhihu_zhuanlan`、`zhihu`、`jike`、`x_com`、`reddit`、`bilibili`、`youtube`、`wxchannels`、`douyin`、`github`、`other`，未知平台会被拒绝。搜索默认只匹配标题与摘要，不等同于全文或向量检索。
 
 正文默认最多 20,000 个 JavaScript 字符（UTF-16 代码单元），单次上限 100,000。`contentLimit=0` 可仅取元数据；需要继续读取时使用返回的 `nextContentOffset` 并给出正数 `contentLimit`。不要在零长度请求中循环读取。
 

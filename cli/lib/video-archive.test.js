@@ -6,7 +6,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { isVideoInput, prepareVideo } from './video-archive.js';
+import { canonicalizeDouyinVideoUrl, isDouyinShortUrl, isVideoInput, isXhsShortUrl, prepareVideo, resolveDouyinShortUrl, resolveXhsShortUrl } from './video-archive.js';
 import { collect } from './collector.js';
 import { createKnowledgeService } from './knowledge-service.js';
 import Database from './database.js';
@@ -36,15 +36,82 @@ test('video routing distinguishes single videos, feeds, X posts and explicit gen
         'https://weixin.qq.com/sph/example', 'https://x.com/example/status/123/video/1',
         'https://media.example/clip.mp4?signature=x', '/tmp/example.mp4', 'file:///tmp/example.mov',
         'https://www.douyin.com/video/123456789', 'https://v.douyin.com/a123/', 'https://www.tiktok.com/@user/video/123',
+        'https://www.douyin.com/share/video/7123456789', 'https://m.douyin.com/share/video/7123456789/',
+        'https://www.iesdouyin.com/share/video/7123456789/?region=CN',
+        'https://www.douyin.com/jingxuan?modal_id=7123456789',
+        'https://www.douyin.com/user/MS4wLjABAAAA?modal_id=7123456789',
+        'https://www.xiaohongshu.com/discovery/item/6b0d4de5000000002b019c40?type=video&xsec_token=tok',
+        'https://www.xiaohongshu.com/explore/6b0d4de5000000002b019c40?type=video',
     ]) assert.equal(isVideoInput(source), true, source);
     for (const source of [
         'https://x.com/example/status/123', 'https://www.youtube.com/@user', 'https://www.douyin.com/user/123',
+        'https://www.douyin.com/discover', 'https://www.douyin.com/jingxuan?modal_id=abc',
+        'https://www.iesdouyin.com/share/user/123',
         'https://www.bilibili.com/read/cv123', 'https://example.com/article', 'https://notyoutube.com/watch?v=id',
         '/tmp/article.txt', 'https://mp.weixin.qq.com/s/article',
+        'https://www.xiaohongshu.com/explore/6b0d4de5000000002b019c40',
+        'https://www.xiaohongshu.com/discovery/item/6b0d4de5000000002b019c40?type=normal',
+        'https://www.xiaohongshu.com/user/profile/123',
+        'https://xhslink.cn/o/6WhdEM8KwKL',
     ]) assert.equal(isVideoInput(source), false, source);
     assert.equal(isVideoInput('https://example.com/watch', { video: true }), true);
     assert.equal(isVideoInput('https://x.com/example/status/123', { data: { video_urls: ['https://video.example/a.mp4'] } }), true);
     assert.equal(isVideoInput('https://x.com/example/status/123', { data: { video_urls: [] } }), false);
+    assert.equal(isVideoInput('https://www.xiaohongshu.com/explore/6b0d4de5000000002b019c40', { data: { video_urls: ['https://video.example/a.mp4'] } }), true);
+});
+
+test('xhslink short URLs resolve single-hop Xiaohongshu redirects while rejecting login and third-party targets', async () => {
+    assert.equal(isXhsShortUrl('https://xhslink.cn/o/6WhdEM8KwKL'), true);
+    assert.equal(isXhsShortUrl('https://xhslink.cn/'), false);
+    assert.equal(isXhsShortUrl('https://www.xiaohongshu.com/explore/123'), false);
+
+    const expanded = 'https://www.xiaohongshu.com/discovery/item/6b0d4de5000000002b019c40?type=video&xsec_token=tok';
+    let seenInit = null;
+    const okResult = await resolveXhsShortUrl('https://xhslink.cn/o/6WhdEM8KwKL', {
+        fetchImpl: async (_url, init) => {
+            seenInit = init;
+            return { headers: new Headers({ location: expanded }), body: { cancel: async () => {} } };
+        },
+    });
+    assert.equal(okResult, expanded);
+    assert.equal(seenInit.redirect, 'manual');
+
+    for (const badTarget of [
+        'https://www.xiaohongshu.com/login?redirectPath=abc',
+        'https://evil.example/discovery/item/6b0d4de5000000002b019c40?type=video',
+    ]) {
+        const res = await resolveXhsShortUrl('https://xhslink.cn/o/6WhdEM8KwKL', {
+            fetchImpl: async () => ({ headers: new Headers({ location: badTarget }), body: { cancel: async () => {} } }),
+        });
+        assert.equal(res, 'https://xhslink.cn/o/6WhdEM8KwKL');
+    }
+});
+
+test('douyin canonicalization and v.douyin.com short URL resolution normalize video URLs and reject non-video targets', async () => {
+    assert.equal(canonicalizeDouyinVideoUrl('https://www.douyin.com/jingxuan?modal_id=7123456789'), 'https://www.douyin.com/video/7123456789');
+    assert.equal(canonicalizeDouyinVideoUrl('https://www.iesdouyin.com/share/video/7123456789/?region=CN'), 'https://www.douyin.com/video/7123456789');
+    assert.equal(canonicalizeDouyinVideoUrl('https://www.douyin.com/user/123'), 'https://www.douyin.com/user/123');
+    assert.equal(isDouyinShortUrl('https://v.douyin.com/iRNBho6u/'), true);
+    assert.equal(isDouyinShortUrl('https://v.douyin.com/'), false);
+    assert.equal(isDouyinShortUrl('https://www.douyin.com/video/7123456789'), false);
+
+    const okResult = await resolveDouyinShortUrl('https://v.douyin.com/iRNBho6u/', {
+        fetchImpl: async () => ({
+            headers: new Headers({ location: 'https://www.iesdouyin.com/share/video/7123456789/?region=CN' }),
+            body: { cancel: async () => {} },
+        }),
+    });
+    assert.equal(okResult, 'https://www.douyin.com/video/7123456789');
+
+    for (const badTarget of [
+        'https://www.douyin.com/user/MS4wLjABAAAA',
+        'https://evil.example/video/7123456789',
+    ]) {
+        const res = await resolveDouyinShortUrl('https://v.douyin.com/iRNBho6u/', {
+            fetchImpl: async () => ({ headers: new Headers({ location: badTarget }), body: { cancel: async () => {} } }),
+        });
+        assert.equal(res, 'https://v.douyin.com/iRNBho6u/');
+    }
 });
 
 test('bridge submits literal argv and preserves task identity for later polling', async () => {
@@ -386,4 +453,59 @@ test('remote visual service failures remain retryable and retain archive facts w
     await assert.rejects(() => fs.access(options.dbPath), { code: 'ENOENT' });
     await assert.rejects(() => fs.access(path.join(options.workDir, 'scrape', 'video-archive')), { code: 'ENOENT' });
     await assert.rejects(() => fs.access(path.join(options.workDir, 'video-vision')), { code: 'ENOENT' });
+});
+
+test('collect expands xhslink short URLs to Xiaohongshu video URLs before invoking archive and fails cleanly on timeout', async t => {
+    const { repoPath, response, options } = await fixture(t);
+    const expanded = 'https://www.xiaohongshu.com/discovery/item/6b0d4de5000000002b019c40?type=video&xsec_token=tok';
+    await response({ ...task, result: { ...task.result, platform: 'generic', sourceUrl: expanded } });
+    const result = await collect('https://xhslink.cn/o/6WhdEM8KwKL', {
+        ...options,
+        fetch: async () => ({ headers: new Headers({ location: expanded }), body: { cancel: async () => {} } }),
+    });
+    assert.ok(result.record_id);
+    assert.equal(result.videoArchive.sourceUrl, expanded);
+    const calls = (await fs.readFile(path.join(repoPath, 'calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(calls[0][0], 'prepare');
+    assert.equal(calls[0][1], expanded);
+
+    await assert.rejects(
+        () => collect('https://xhslink.cn/o/fail', {
+            ...options,
+            video: true,
+            fetch: async () => { throw new Error('The operation was aborted due to timeout'); },
+        }),
+        (err) => err.code === 'SCRAPE_TIMEOUT' && err.retryable === true,
+    );
+});
+
+test('collect expands v.douyin.com and normalizes modal_id Douyin links before invoking archive', async t => {
+    const { repoPath, response, options } = await fixture(t);
+    const canonical = 'https://www.douyin.com/video/7123456789';
+    await response({ ...task, result: { ...task.result, platform: 'generic', sourceUrl: canonical } });
+
+    const fromShort = await collect('https://v.douyin.com/iRNBho6u/', {
+        ...options,
+        fetch: async () => ({
+            headers: new Headers({ location: 'https://www.iesdouyin.com/share/video/7123456789/?region=CN' }),
+            body: { cancel: async () => {} },
+        }),
+    });
+    assert.ok(fromShort.record_id);
+    assert.equal(fromShort.videoArchive.sourceUrl, canonical);
+
+    const fromModal = await collect('https://www.douyin.com/jingxuan?modal_id=7123456789', options);
+    assert.equal(fromModal.record_id, fromShort.record_id);
+
+    const calls = (await fs.readFile(path.join(repoPath, 'calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(calls[0][1], canonical);
+    assert.equal(calls[1][1], canonical);
+
+    await assert.rejects(
+        () => collect('https://v.douyin.com/timeout/', {
+            ...options,
+            fetch: async () => { throw new Error('The operation was aborted due to timeout'); },
+        }),
+        (err) => err.code === 'SCRAPE_TIMEOUT' && err.retryable === true,
+    );
 });

@@ -16,7 +16,7 @@ export function normalizeKnowledgeError(error, fallback = 'INTERNAL_ERROR') {
     const message = error.message || String(error);
     if (/ENOENT|不存在|not found/i.test(message)) return new KnowledgeError('NOT_FOUND', message);
     if (/鉴权|\b401\b|\b403\b/i.test(message)) return new KnowledgeError('AUTH_FAILED', message);
-    if (/ECONN|超时|timeout|fetch failed|连接失败/i.test(message)) return new KnowledgeError('STORE_UNAVAILABLE', message, true);
+    if (/ECONN|超时|timeout|fetch failed|连接失败/i.test(message)) return new KnowledgeError(fallback, message, true);
     return new KnowledgeError(fallback, message);
 }
 function integer(value, fallback, max) {
@@ -33,7 +33,7 @@ export function createKnowledgeService(config = resolveRuntimeConfig()) {
         finally { if (db) await db.close(); }
     };
     const list = async (query = {}) => {
-        if (query.source && !['wechat','xiaohongshu','zhihu_answer','zhihu_zhuanlan','zhihu','jike','x_com','reddit','bilibili','youtube', 'wxchannels','github','other'].includes(query.source)) throw new KnowledgeError('INVALID_INPUT', 'Unknown platform filter');
+        if (query.source && !['wechat','xiaohongshu','zhihu_answer','zhihu_zhuanlan','zhihu','jike','x_com','reddit','bilibili','youtube','wxchannels','douyin','github','other'].includes(query.source)) throw new KnowledgeError('INVALID_INPUT', 'Unknown platform filter');
         const result = await withDb(db => db.getArticles({ ...query, full: false, page: integer(query.page, 1, 1000000), perPage: integer(query.perPage, 20, 100) }));
         return { ...result, data: result.data.map(({ id, title, summary, source_url, created }) => ({ id, title, summary: (summary || '').slice(0, 1200), source_url, created })) };
     };

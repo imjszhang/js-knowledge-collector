@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { isVideoInput, prepareVideo } from './video-archive.js';
+import { canonicalizeDouyinVideoUrl, isDouyinShortUrl, isVideoInput, isXhsShortUrl, prepareVideo, resolveDouyinShortUrl, resolveXhsShortUrl } from './video-archive.js';
 import { analyzeArchivedVideo } from './video-vision.js';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -31,6 +31,18 @@ function storeError(cause, fallback) {
     else if (/HTTP\s*(400|422)|错误\s*\((400|422)\)|SQLITE_CONSTRAINT|invalid|schema|NOT NULL|no such (table|column)/i.test(message)) code = 'STORE_INVALID_REQUEST';
     else if (/ECONN|ETIMEDOUT|超时|timeout|fetch failed|连接失败|SQLITE_BUSY|SQLITE_LOCKED|错误\s*\((429|5\d\d)\)/i.test(message)) retryable = true;
     return Object.assign(new Error(message, { cause }), { code, retryable });
+}
+
+function scrapeError(cause) {
+    if (cause.code && typeof cause.retryable === 'boolean') return cause;
+    const message = cause.message || String(cause);
+    if (cause.name === 'PolicyBlockError' || cause.name === 'ServerPolicyError') {
+        return Object.assign(new Error(message, { cause }), { code: 'SCRAPE_BLOCKED', retryable: false });
+    }
+    if (/ETIMEDOUT|超时|timeout/i.test(message)) {
+        return Object.assign(new Error(message, { cause }), { code: 'SCRAPE_TIMEOUT', retryable: true });
+    }
+    return Object.assign(new Error(message, { cause }), { code: 'SCRAPE_FAILED', retryable: true });
 }
 
 function shouldUseBrowser(url) {
@@ -237,12 +249,32 @@ async function collectArchivedVideo(input, options) {
 
 /** Collect one HTTP(S) URL. workDir is the cache root, browser.useBrowser overrides legacy auto-detection. */
 export async function collectUrl(url, options = {}) {
-    if ((options.videoArchive?.enabled || options.video || options.videoTask) && isVideoInput(url, options)) return collectArchivedVideo(url, options);
-    const parsed = new URL(url);
+    let targetUrl = url;
+    if (!options.videoTask?.taskId) {
+        if (isXhsShortUrl(targetUrl)) {
+            try {
+                targetUrl = await resolveXhsShortUrl(targetUrl, { fetchImpl: options.fetch });
+            } catch (cause) {
+                if (options.video === true) throw redactError(scrapeError(cause), options);
+                log(`小红书短链展开失败，继续使用原链接: ${cause.message || cause}`);
+            }
+        }
+        if (isDouyinShortUrl(targetUrl)) {
+            try {
+                targetUrl = await resolveDouyinShortUrl(targetUrl, { fetchImpl: options.fetch });
+            } catch (cause) {
+                if (options.videoArchive?.enabled || options.video === true) throw redactError(scrapeError(cause), options);
+                log(`抖音短链展开失败，继续使用原链接: ${cause.message || cause}`);
+            }
+        }
+        targetUrl = canonicalizeDouyinVideoUrl(targetUrl);
+    }
+    if ((options.videoArchive?.enabled || options.video || options.videoTask) && isVideoInput(targetUrl, options)) return collectArchivedVideo(targetUrl, options);
+    const parsed = new URL(targetUrl);
     if (!['http:', 'https:'].includes(parsed.protocol)) {
         throw Object.assign(new Error('网页收集仅支持 HTTP(S) URL'), { code: 'INVALID_INPUT', retryable: false });
     }
-    const paths = resolveScrapePaths(url, options.workDir);
+    const paths = resolveScrapePaths(targetUrl, options.workDir);
     let scrapeOutputPath = paths.outputPath;
     let cacheHit = !options.force && existsSync(scrapeOutputPath);
     let scrapeResult;
@@ -253,24 +285,28 @@ export async function collectUrl(url, options = {}) {
         } catch { cacheHit = false; }
     }
     if (!cacheHit) {
-        const useBrowser = options.useBrowser ?? options.browser?.useBrowser ?? shouldUseBrowser(url);
-        const scraped = await scrape(url, {
-            useBrowser,
-            useBrowserCookies: options.useBrowserCookies ?? options.browser?.useBrowserCookies ?? useBrowser,
-            browserServer: options.browserServer ?? options.browser?.serverUrl,
-            browser: options.browser,
-            downloadMedia: options.downloadMedia,
-            workDir: options.workDir,
-        });
-        scrapeOutputPath = scraped.outputPath;
-        scrapeResult = scraped.result;
+        const useBrowser = options.useBrowser ?? options.browser?.useBrowser ?? shouldUseBrowser(targetUrl);
+        try {
+            const scraped = await scrape(targetUrl, {
+                useBrowser,
+                useBrowserCookies: options.useBrowserCookies ?? options.browser?.useBrowserCookies ?? useBrowser,
+                browserServer: options.browserServer ?? options.browser?.serverUrl,
+                browser: options.browser,
+                downloadMedia: options.downloadMedia,
+                workDir: options.workDir,
+            });
+            scrapeOutputPath = scraped.outputPath;
+            scrapeResult = scraped.result;
+        } catch (cause) {
+            throw redactError(scrapeError(cause), options);
+        }
     } else if (options.downloadMedia && needsMediaDownload(paths.postDir, scrapeResult.data)) {
         await downloadMediaForData(paths.postDir, scrapeResult.data);
         await fs.writeFile(scrapeOutputPath, JSON.stringify(scrapeResult, null, 2), 'utf-8');
     }
-    // X status URLs can be text-only. Route only after media is actually observed.
-    if (options.videoArchive?.enabled && isVideoInput(url, { ...options, data: scrapeResult?.data })) return collectArchivedVideo(url, { ...options, originalPost: { text: scrapeResult.data.content || scrapeResult.data.description || '', sourceUrl: url, source: 'web-post' } });
-    return finishCollection(url, scrapeResult, scrapeOutputPath, cacheHit, options);
+    // X status URLs and Xiaohongshu notes can be non-video. Route only after video evidence is observed.
+    if (options.videoArchive?.enabled && isVideoInput(targetUrl, { ...options, data: scrapeResult?.data })) return collectArchivedVideo(targetUrl, { ...options, originalPost: { text: scrapeResult.data.content || scrapeResult.data.description || '', sourceUrl: targetUrl, source: 'web-post' } });
+    return finishCollection(targetUrl, scrapeResult, scrapeOutputPath, cacheHit, options);
 }
 
 /** Collect one supported local file. Changed mtime selects a new parse cache. */

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createKnowledgeService } from './knowledge-service.js';
+import { createKnowledgeService, normalizeKnowledgeError } from './knowledge-service.js';
 import { resolveRuntimeConfig } from './runtime-config.js';
 import Database from './database.js';
 import HttpRemoteDatabase from './http-database.js';
@@ -26,6 +26,7 @@ test('service retrieval bounds and selected exports work through real remote API
     assert.equal((await service.get({ id: 'a', contentLimit: 0 })).content, '');
     assert.equal((await service.get({ id: 'a', contentLimit: 0 })).nextContentOffset, null);
     await assert.rejects(service.list({ source: 'unknown' }), { code: 'INVALID_INPUT' });
+    assert.deepEqual((await service.list({ source: 'douyin' })).data, []);
     assert.equal((await service.search({ keyword: '中文' })).data[0].id, 'a');
     assert.equal('content' in (await service.list()).data[0], false);
     const exported = await service.export({ ids: ['a'], format: 'json' });
@@ -49,4 +50,18 @@ test('doctor checks configured optional SDK and hides remote error credentials',
     assert.equal(result.browser.installed, false);
     assert.equal(result.store.available, false);
     assert.equal(JSON.stringify(result).includes('sentinel-private-token'), false);
+});
+
+test('normalizeKnowledgeError preserves fallback code for untagged timeout and connection errors', () => {
+    const scrapeTimeout = normalizeKnowledgeError(new Error('等待标签页加载超时'), 'COLLECT_FAILED');
+    assert.equal(scrapeTimeout.code, 'COLLECT_FAILED');
+    assert.equal(scrapeTimeout.retryable, true);
+
+    const exportFailure = normalizeKnowledgeError(new Error('fetch failed'), 'EXPORT_FAILED');
+    assert.equal(exportFailure.code, 'EXPORT_FAILED');
+    assert.equal(exportFailure.retryable, true);
+
+    const storeTimeout = normalizeKnowledgeError(new Error('connect ECONNREFUSED'), 'STORE_UNAVAILABLE');
+    assert.equal(storeTimeout.code, 'STORE_UNAVAILABLE');
+    assert.equal(storeTimeout.retryable, true);
 });

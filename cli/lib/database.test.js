@@ -95,3 +95,19 @@ test('video channel filters and statistics separate video channels from WeChat a
         assert.equal((await db.getStats()).sources.wxchannels, 3);
     });
 });
+
+test('douyin and xiaohongshu filters and stats include short and variant domains', async () => {
+    await withTempDb(async db => {
+        await db.addRecord({ title: '抖音主站', source_url: 'https://www.douyin.com/video/7123456789' });
+        await db.addRecord({ title: '抖音短链', source_url: 'https://v.douyin.com/iRNBho6u/' });
+        await db.addRecord({ title: '抖音分享', source_url: 'https://www.iesdouyin.com/share/video/7123456789' });
+        await db.addRecord({ title: '小红书主站', source_url: 'https://www.xiaohongshu.com/discovery/item/abc?type=video' });
+        await db.addRecord({ title: '小红书短链', source_url: 'https://xhslink.cn/o/6WhdEM8KwKL' });
+        assert.equal((await db.getArticles({ source: 'douyin' })).totalItems, 3);
+        assert.equal((await db.getArticles({ source: 'xiaohongshu' })).totalItems, 2);
+        assert.equal((await db.getArticles({ source: 'other' })).totalItems, 0);
+        const stats = await db.getStats();
+        assert.equal(stats.sources.douyin, 3);
+        assert.equal(stats.sources.xiaohongshu, 2);
+    });
+});

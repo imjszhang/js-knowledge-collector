@@ -10,6 +10,79 @@ const LOCAL_EXT = /\.(?:mp4|webm|mkv|mov)$/i;
 function failure(code, message, retryable = false) { return Object.assign(new Error(message), { code, retryable }); }
 function hostMatches(host, domain) { return host === domain || host.endsWith(`.${domain}`); }
 
+const XHS_NOTE_PATH = /^\/(?:explore|discovery\/item)\/[^/]+/;
+const SHORT_URL_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+async function fetchSingleRedirect(input, { fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
+    if (typeof fetchImpl !== 'function') return null;
+    const res = await fetchImpl(input, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'user-agent': SHORT_URL_UA },
+    });
+    await res.body?.cancel?.().catch(() => {});
+    const location = res.headers?.get?.('location');
+    if (!location) return null;
+    let resolved;
+    try { resolved = new URL(location, input); } catch { return null; }
+    if (!['http:', 'https:'].includes(resolved.protocol)) return null;
+    return resolved;
+}
+
+function extractDouyinVideoId(input) {
+    if (typeof input !== 'string') return null;
+    let url; try { url = new URL(input); } catch { return null; }
+    if (!['http:', 'https:'].includes(url.protocol)) return null;
+    const host = url.hostname.toLowerCase();
+    if (hostMatches(host, 'douyin.com')) {
+        const match = url.pathname.match(/^\/(?:share\/)?video\/(\d+)(?:\/|$)/);
+        if (match) return match[1];
+        const modalId = url.searchParams.get('modal_id');
+        if (modalId && /^\d+$/.test(modalId)) return modalId;
+    }
+    if (hostMatches(host, 'iesdouyin.com')) {
+        const match = url.pathname.match(/^\/share\/video\/(\d+)(?:\/|$)/);
+        if (match) return match[1];
+    }
+    return null;
+}
+
+export function canonicalizeDouyinVideoUrl(input) {
+    const id = extractDouyinVideoId(input);
+    return id ? `https://www.douyin.com/video/${id}` : input;
+}
+
+export function isDouyinShortUrl(input) {
+    if (typeof input !== 'string') return false;
+    let url; try { url = new URL(input); } catch { return false; }
+    if (!['http:', 'https:'].includes(url.protocol)) return false;
+    return url.hostname.toLowerCase() === 'v.douyin.com' && url.pathname !== '/';
+}
+
+export async function resolveDouyinShortUrl(input, options) {
+    if (!isDouyinShortUrl(input)) return input;
+    const resolved = await fetchSingleRedirect(input, options);
+    const id = resolved ? extractDouyinVideoId(resolved.href) : null;
+    return id ? `https://www.douyin.com/video/${id}` : input;
+}
+
+export function isXhsShortUrl(input) {
+    if (typeof input !== 'string') return false;
+    let url; try { url = new URL(input); } catch { return false; }
+    if (!['http:', 'https:'].includes(url.protocol)) return false;
+    return hostMatches(url.hostname.toLowerCase(), 'xhslink.cn') && url.pathname !== '/';
+}
+
+export async function resolveXhsShortUrl(input, options) {
+    if (!isXhsShortUrl(input)) return input;
+    const resolved = await fetchSingleRedirect(input, options);
+    if (!resolved) return input;
+    if (!hostMatches(resolved.hostname.toLowerCase(), 'xiaohongshu.com')) return input;
+    if (!XHS_NOTE_PATH.test(resolved.pathname)) return input;
+    return resolved.href;
+}
+
 /** Automatic routing is deliberately limited to video URLs; arbitrary web pages stay articles. */
 export function isVideoInput(input, { video = false, videoTask, data } = {}) {
     if (videoTask?.taskId || video === true) return true;
@@ -28,11 +101,15 @@ export function isVideoInput(input, { video = false, videoTask, data } = {}) {
         return /\/status\/\d+\/video(?:\/|$)/.test(url.pathname)
             || (/\/status\/\d+/.test(url.pathname) && Array.isArray(data?.video_urls) && data.video_urls.length > 0);
     }
+    if (hostMatches(host, 'xiaohongshu.com') && XHS_NOTE_PATH.test(url.pathname)) {
+        return url.searchParams.get('type') === 'video'
+            || (Array.isArray(data?.video_urls) && data.video_urls.length > 0);
+    }
     // These hosts expose single-video links through yt-dlp's platform extractors.
     return (hostMatches(host, 'vimeo.com') && /\/(?:video\/)?\d+(?:\/|$)/.test(url.pathname))
         || (hostMatches(host, 'dailymotion.com') && /^\/video\//.test(url.pathname)) || (host === 'dai.ly' && url.pathname !== '/')
         || (hostMatches(host, 'tiktok.com') && /\/video\/\d+/.test(url.pathname)) || (['vm.tiktok.com', 'vt.tiktok.com'].includes(host) && url.pathname !== '/')
-        || (hostMatches(host, 'douyin.com') && /^\/video\/\d+/.test(url.pathname)) || (host === 'v.douyin.com' && url.pathname !== '/')
+        || !!extractDouyinVideoId(url.href) || (host === 'v.douyin.com' && url.pathname !== '/')
         || (hostMatches(host, 'kuaishou.com') && /^\/short-video\//.test(url.pathname)) || (host === 'v.kuaishou.com' && url.pathname !== '/');
 }
 

@@ -50,6 +50,6 @@
   ],
   "supportedSources": [
     "wechat", "xiaohongshu", "zhihu", "jike",
-    "x_com", "reddit", "bilibili", "youtube", "github", "general"
+    "x_com", "reddit", "bilibili", "youtube", "wxchannels", "douyin", "github", "general"
   ]
 }

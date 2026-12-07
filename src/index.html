@@ -505,6 +505,7 @@
                     <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="bilibili">Bilibili</button>
                     <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="youtube">YouTube</button>
                     <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="wxchannels">视频号</button>
+                    <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="douyin">抖音</button>
                     <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="github">GitHub</button>
                     <button class="brutal-btn px-4 py-2 text-sm uppercase filter-btn" data-source="other">其它</button>
                 </div>
@@ -691,7 +692,7 @@
                 return { name: '知乎回答', color: '#0066FF' };
             } else if (sourceUrl.includes('zhihu.com')) {
                 return { name: '知乎', color: '#0066FF' };
-            } else if (sourceUrl.includes('xiaohongshu.com')) {
+            } else if (sourceUrl.includes('xiaohongshu.com') || sourceUrl.includes('xhslink.cn')) {
                 return { name: '小红书', color: '#FE2C55' };
             } else if (sourceUrl.includes('okjike.com')) {
                 return { name: '即刻', color: '#FFE411' };
@@ -703,6 +704,8 @@
                 return { name: 'Bilibili', color: '#00A1D6' };
             } else if (sourceUrl.includes('youtube.com') || sourceUrl.includes('youtu.be')) {
                 return { name: 'YouTube', color: '#FF0000' };
+            } else if (sourceUrl.includes('douyin.com') || sourceUrl.includes('iesdouyin.com')) {
+                return { name: '抖音', color: '#161823' };
             } else if (sourceUrl.includes('github.com')) {
                 return { name: 'GitHub', color: '#24292F' };
             } else {
@@ -740,6 +743,10 @@
             if (domain('channels.weixin.qq.com') || (host === 'weixin.qq.com' && url.pathname.startsWith('/sph/')) || url.protocol === 'wxchannels:') return 'wxchannels';
             if (domain('youtu.be') || (domain('youtube.com') && /^\/(watch|shorts|live|embed)(\/|$)/.test(url.pathname))) return 'video';
             if (domain('b23.tv') || (domain('bilibili.com') && /^\/(video|bangumi\/play)\//.test(url.pathname))) return 'video';
+            if (domain('xiaohongshu.com') && /^\/(?:explore|discovery\/item)\/[^/]+/.test(url.pathname) && url.searchParams.get('type') === 'video') return 'video';
+            if ((domain('douyin.com') && (/^\/(?:share\/)?video\/\d+(?:\/|$)/.test(url.pathname) || /^\d+$/.test(url.searchParams.get('modal_id') || '')))
+                || (host === 'v.douyin.com' && url.pathname !== '/')
+                || (domain('iesdouyin.com') && /^\/share\/video\/\d+(?:\/|$)/.test(url.pathname))) return 'video';
             return 'article';
         }
 

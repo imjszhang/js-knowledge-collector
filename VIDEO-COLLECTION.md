@@ -6,6 +6,8 @@
 
 - 自动识别单条 YouTube、B站（含 b23）、视频号，以及常见抖音、TikTok、快手、Vimeo、Dailymotion 视频链接、视频直链。
 - X 普通帖子仍走网页提取；发现视频媒体、链接包含 `/video/` 或明确指定 `video:true` 时进入视频流程。
+- 小红书 `xiaohongshu.com` 视频笔记（链接含 `type=video` 或抓取到视频媒体）以及 `xhslink.cn` 短链自动展开识别进入视频流程；普通小红书图文笔记仍走网页提取。
+- 抖音视频链接（`douyin.com/video/...`、`share/video/...`、`iesdouyin.com/share/video/...`、`modal_id=...` 及 `v.douyin.com` 短链）会自动展开并规范化为 `https://www.douyin.com/video/<id>` 交给 `yt-dlp`；实际下载依赖 `yt-study-archive` 配置浏览器中有效的新鲜抖音 cookies。
 - 其他视频站可以显式传 `video:true`，实际能否下载取决于 yt-dlp 对该来源的支持和登录条件。不会承诺所有网站可用。
 - 本地 `mp4/webm/mkv/mov` 可由本机 CLI/MCP 入队；飞书入口仍只接受 HTTP(S) 链接，不接受远端消息指定本地路径。
 - 优先复用字幕，无字幕时使用 archive 配置的 Whisper。媒体下载成功，但没有语音、没有可用分段或转写可信度不足时，archive 返回独立终态 `archived`，含义为“视频已归档、无可信转写”；正文及语音分段为空，保留具体转写原因。下载故障、转写服务不可用或质量证据无法验证仍按原错误处理。

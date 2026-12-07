@@ -195,3 +195,28 @@ test('LLM provider credential echoes are absent from returned results and stderr
     assert.equal(data.summaryStatus, 'failed'); assert.ok(data.record_id);
     assert.match(data.summaryError, /REDACTED/);
 });
+
+test('browser scrape timeouts and failures classify as SCRAPE_TIMEOUT and SCRAPE_FAILED instead of STORE_UNAVAILABLE', async (t) => {
+    const { dir, options } = await setup(t);
+    const sdkPath = path.join(dir, 'fake-browser-sdk.cjs');
+    await fs.writeFile(sdkPath, `
+        class BrowserAutomation {
+            async getCookiesByDomain() { return { status: 'success', cookies: [] }; }
+            async getTabs() { return { tabs: [] }; }
+            async openUrl(url) {
+                if (url.includes('/slow')) throw new Error('等待标签页加载超时');
+                throw new Error('scrape failed');
+            }
+            disconnect() {}
+        }
+        module.exports = { BrowserAutomation };
+    `);
+    await assert.rejects(
+        () => collect('https://example.com/slow', { ...options, noSummary: true, browser: { modulePath: sdkPath, useBrowser: true } }),
+        (err) => err.code === 'SCRAPE_TIMEOUT' && err.retryable === true,
+    );
+    await assert.rejects(
+        () => collect('https://example.com/broken', { ...options, noSummary: true, browser: { modulePath: sdkPath, useBrowser: true } }),
+        (err) => err.code === 'SCRAPE_FAILED' && err.retryable === true,
+    );
+});

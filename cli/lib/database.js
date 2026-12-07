@@ -25,6 +25,7 @@ const SOURCE_MAP = {
     bilibili: 'bilibili.com',
     youtube: 'youtube.com',
     wxchannels: 'channels.weixin.qq.com',
+    douyin: 'douyin.com',
     github: 'github.com',
 };
 
@@ -270,6 +271,11 @@ export default class Database {
                 params.push('wxchannels:%');
                 conditions.push('source_url NOT LIKE ?');
                 params.push('%://weixin.qq.com/sph/%');
+                conditions.push('source_url NOT LIKE ?');
+                params.push('%xhslink.cn%');
+            } else if (source === 'xiaohongshu') {
+                conditions.push('(source_url LIKE ? OR source_url LIKE ?)');
+                params.push('%xiaohongshu.com%', '%xhslink.cn%');
             } else if (source === 'wxchannels') {
                 conditions.push('(source_url LIKE ? OR source_url LIKE ? OR source_url LIKE ?)');
                 params.push('%://channels.weixin.qq.com/%', 'wxchannels:%', '%://weixin.qq.com/sph/%');
@@ -326,7 +332,11 @@ export default class Database {
         for (const { source_url } of sources) {
             let matched = false;
             for (const [key, pattern] of Object.entries(SOURCE_MAP)) {
-                if (source_url && (source_url.includes(pattern) || (key === 'wxchannels' && (source_url.startsWith('wxchannels:') || /^https?:\/\/weixin\.qq\.com\/sph\//.test(source_url))))) {
+                if (source_url && (
+                    source_url.includes(pattern)
+                    || (key === 'wxchannels' && (source_url.startsWith('wxchannels:') || /^https?:\/\/weixin\.qq\.com\/sph\//.test(source_url)))
+                    || (key === 'xiaohongshu' && source_url.includes('xhslink.cn'))
+                )) {
                     counts[key] = (counts[key] || 0) + 1;
                     matched = true;
                     break;
