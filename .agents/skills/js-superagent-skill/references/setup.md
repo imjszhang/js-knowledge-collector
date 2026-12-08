@@ -2,7 +2,7 @@
 
 ## 当前组件组合
 
-skill `0.11.3` 的准确组合为 js-superagent `0.18.0-alpha.3`、js-longrun `0.2.0-alpha.8`。准确版本与实际组合测试、registry 发布、技能发布和部署状态分别验证；npm 的 `latest` 和 `alpha` 均指向 SDK `0.18.0-alpha.3`，安装时使用准确版本。安装技能不自动替换组件。新 SDK 继续使用 schema 18 写者屏障；已有 schema 18 不再迁移，低于 18 的项目按[运行维护](operations.md)完成所需状态与作业配置迁移后才恢复执行。不要在公共安装流程里写入宿主的采集周期、命令路径、App 或账户信息。
+skill `0.11.4` 的准确组合为 js-superagent `0.18.0-alpha.4`、js-longrun `0.2.0-alpha.8`。准确版本与实际组合测试、registry 发布、技能发布和部署状态分别验证；截至 2026-12-08，npm 上 `js-superagent` 的 `alpha` 指向 `0.18.0-alpha.4`、`latest` 仍指向 `0.18.0-alpha.3`，安装时使用准确版本。安装技能不自动替换组件。新 SDK 继续使用 schema 18 写者屏障；已有 schema 18 不再迁移，低于 18 的项目按[运行维护](operations.md)完成所需状态与作业配置迁移后才恢复执行。不要在公共安装流程里写入宿主的采集周期、命令路径、App 或账户信息。
 
 ## 先识别，再安装
 

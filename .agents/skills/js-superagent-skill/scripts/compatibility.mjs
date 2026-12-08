@@ -32,6 +32,7 @@ const layouts = Object.freeze({
   '0.18.0-alpha.1': [14, 15, 16, 17, 18],
   '0.18.0-alpha.2': [14, 15, 16, 17, 18],
   '0.18.0-alpha.3': [14, 15, 16, 17, 18],
+  '0.18.0-alpha.4': [14, 15, 16, 17, 18],
 });
 export const supportedRuntimeVersions = Object.freeze(Object.keys(layouts));
 
