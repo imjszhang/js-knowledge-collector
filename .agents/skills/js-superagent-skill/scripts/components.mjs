@@ -7,7 +7,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {supportedRuntimeVersions} from './compatibility.mjs';
+import {isSupportedRuntimeVersion} from './compatibility.mjs';
 import {withBindingLock} from './binding-lock.mjs';
 export const componentNames = ['js-superagent','js-longrun','js-agent-runtime','@larksuiteoapi/node-sdk'];
 const sha = data => createHash('sha256').update(data).digest('hex');
@@ -158,7 +158,7 @@ function relationshipIssues(components,nodeExecutable) {
   const issues=[], runtime=components['js-superagent'], longrun=components['js-longrun'], sdk=components['@larksuiteoapi/node-sdk'];
   for(const c of Object.values(components))if(c.engines?.node&&!matchesRange(process.versions.node,c.engines.node))issues.push(`${c.name} requires Node ${c.engines.node}; selected Node is ${process.versions.node}`);
   if(longrun&&runtime&&(!longrun.peerDependencies?.['js-superagent']||!matchesRange(runtime.version,longrun.peerDependencies['js-superagent'])))issues.push(`js-longrun peer range does not accept selected js-superagent ${runtime.version}`);
-  if(runtime&&!supportedRuntimeVersions.includes(runtime.version))issues.push(`Unsupported js-superagent ${runtime.version}; inspect compatibility before upgrading`);
+  if(runtime&&!isSupportedRuntimeVersion(runtime.version))issues.push(`Unsupported js-superagent ${runtime.version}; inspect compatibility before upgrading`);
   for(const [name,owner,dependency] of [['js-superagent',longrun,runtime],['@larksuiteoapi/node-sdk',runtime,sdk]]) {
     if(!owner)continue;
     try {
