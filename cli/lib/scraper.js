@@ -121,11 +121,41 @@ function convertCookiesToHeader(cookies) {
         .join('; ');
 }
 
-async function getCookiesFromBrowser(url, browser) {
+export function resolveBrowserTarget(url, browserConfig = {}) {
+    if (!browserConfig || typeof browserConfig !== 'object') return null;
+    let hostname = '';
+    try {
+        hostname = new URL(url).hostname.toLowerCase();
+    } catch {
+        hostname = '';
+    }
+    if (hostname && browserConfig.domainTargets && typeof browserConfig.domainTargets === 'object') {
+        let bestDomain = '';
+        let bestTarget = null;
+        for (const [rawDomain, rawTarget] of Object.entries(browserConfig.domainTargets)) {
+            if (typeof rawTarget !== 'string' || !rawTarget.trim()) continue;
+            const domain = String(rawDomain || '').trim().toLowerCase().replace(/^\.+/, '');
+            if (!domain) continue;
+            if ((hostname === domain || hostname.endsWith(`.${domain}`)) && domain.length > bestDomain.length) {
+                bestDomain = domain;
+                bestTarget = rawTarget.trim();
+            }
+        }
+        if (bestTarget) return bestTarget;
+    }
+    return typeof browserConfig.target === 'string' && browserConfig.target.trim()
+        ? browserConfig.target.trim()
+        : null;
+}
+
+async function getCookiesFromBrowser(url, browser, target = null) {
     const domain = new URL(url).hostname;
     let result;
     try {
-        result = await browser.getCookiesByDomain(domain, { includeSubdomains: true });
+        result = await browser.getCookiesByDomain(domain, {
+            includeSubdomains: true,
+            ...(target ? { target } : {}),
+        });
     } catch (error) {
         const code = error?.code || '';
         if (code === 'POLICY_BLOCK' || code.startsWith('POLICY_')) {
@@ -285,6 +315,7 @@ export async function scrape(url, options = {}) {
     if (!existsSync(postDir)) await fs.mkdir(postDir, { recursive: true });
 
     const needsBrowser = useBrowser || useBrowserCookies;
+    const browserTarget = options.browserTarget ?? resolveBrowserTarget(url, options.browser);
     const browser = needsBrowser ? new BrowserAutomation(browserServer, options.browser || {}) : null;
 
     let customUrlRules = null;
@@ -292,7 +323,7 @@ export async function scrape(url, options = {}) {
     try {
         if (useBrowserCookies) {
             log('获取浏览器 cookies ...');
-            const cookies = await getCookiesFromBrowser(url, browser);
+            const cookies = await getCookiesFromBrowser(url, browser, browserTarget);
             if (cookies.length) {
                 const header = convertCookiesToHeader(cookies);
                 if (header) customUrlRules = JSON.stringify([{ name: ruleName, headers: { Cookie: header } }]);
@@ -308,6 +339,7 @@ export async function scrape(url, options = {}) {
 
             const scrapeResult = await browser.scrapePage(url, {
                 reuseTab: true, closeAfter: false,
+                ...(browserTarget ? { target: browserTarget } : {}),
                 loadTimeout: isWechat ? 60000 : 30000,
                 settleAfterLoadMs: isWechat ? 5000 : 0,
                 contentWait: contentWaitConfig,

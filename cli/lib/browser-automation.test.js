@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import BrowserAutomation from './browser-automation.js';
+import { resolveBrowserTarget } from './scraper.js';
 
 function createSilentLogger() {
     return { info() {}, warn() {}, error() {}, debug() {} };
@@ -125,4 +126,24 @@ test('openOrReuseTab keeps compatibility with legacy tabs-only responses', async
     assert.equal(res.tabId, 7);
     assert.equal(res.isReused, true);
     assert.equal(res.target, null);
+});
+
+test('resolveBrowserTarget matches domain suffixes with longest-match precedence and falls back cleanly', () => {
+    const cfg = {
+        target: 'chrome',
+        domainTargets: {
+            'x.com': 'firefox',
+            'twitter.com': 'firefox',
+            '.example.com': 'firefox',
+            'sub.example.com': 'edge',
+        },
+    };
+
+    assert.equal(resolveBrowserTarget('https://x.com/user/status/1', cfg), 'firefox');
+    assert.equal(resolveBrowserTarget('https://mobile.twitter.com/user/status/1', cfg), 'firefox');
+    assert.equal(resolveBrowserTarget('https://www.example.com/page', cfg), 'firefox');
+    assert.equal(resolveBrowserTarget('https://sub.example.com/page', cfg), 'edge');
+    assert.equal(resolveBrowserTarget('https://x.com.evil.test/status/1', cfg), 'chrome');
+    assert.equal(resolveBrowserTarget('not-a-url', cfg), 'chrome');
+    assert.equal(resolveBrowserTarget('https://example.org', {}), null);
 });
