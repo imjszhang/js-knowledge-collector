@@ -100,9 +100,9 @@ plan 描述下一份计划，不等于旧工单将改用该计划；报告定义
 
 ## 升级
 
-### 工作结果上下文（0.18.0-alpha.0）
+### 工作结果上下文与新库直达 schema 18（0.18.0-alpha.0 – 0.18.0-alpha.7）
 
-在已有来源与配置不变的情况下停服、核对所有所属进程退出、一致备份，再经 SDK 标准 upgrade 采用 schema 18，准确安装和重绑后恢复原运行意图。材料能力的 schemaVersion=15 与数据库 schema=18 含义不同，不能机械替换。skill 的知识同步、inspect 和普通查询不负责升级数据库。
+在已有来源与配置不变的情况下停服、核对所有所属进程退出、一致备份，再经 SDK 标准 upgrade 采用 schema 18，准确安装和重绑后恢复原运行意图。材料能力的 schemaVersion=15 与数据库 schema=18 含义不同，不能机械替换。skill 的知识同步、inspect 和普通查询不负责升级数据库。从 `js-superagent@0.18.0-alpha.7` 起，全新 `init` 与 `project reinitialize` 直接在 schema 18 初始化（含 `runtime:minimum-version` 与 `instance:identity`），无需再补跑 `upgrade`；使用 `<= 0.18.0-alpha.6` 初始化的新库或已有 schema 2–17 数据库仍保持 fail-closed，须显式运行 `project-agent.mjs --project <root> upgrade`。
 
 新工作结果合同不保留旧宽上下文执行开关；自定义 assessor 需实现版本 1 的工作事件上下文。旧模型会话保留审计，不复用到新结果尝试；Worker 会话不因此删除。pending 不重置 attempts/deadline，failed 不自动恢复，completed 不重跑或补发，已提交发送队列保持原 receipt 和目标。旧成功事件的残留错误通过公共查询列为历史，不能通过重试来清状态。
 
@@ -118,7 +118,7 @@ plan 描述下一份计划，不等于旧工单将改用该计划；报告定义
 
 schema 17 不允许旧写者写入。恢复前且没有新事实时可按一致备份回退；产生新输入或外发事实后，不能只降级包或覆盖旧状态库，应保全新事实并采用受支持的前向修复。knowledge 兼容矩阵仅验证读取/同步布局，不代表可自动升级、降级或改变执行预算。
 
-组件来源与迁移按[共享组件与已有项目迁移](setup.md)。0.8.0 对新部署默认复用全局组件，已绑定部署不自动换版。升级前检查绑定中的 Node、包根、准确版本和清单摘要；全局目录可能被多个项目共享，先盘点并停止所有受影响服务，不能运行中覆盖包或只重启当前项目。修改包后重新核验组合，经正式移除旧服务注册、更新绑定、重装注册再恢复原运行意图。绑定漂移需明确处理，不用删除绑定或切换本地路径绕过拒绝。
+组件来源与迁移按[共享组件与已有项目迁移](setup.md)。0.8.0 对新部署默认复用全局组件，已绑定部署不自动换版。升级前检查绑定中的 Node、包根、准确版本和清单摘要；全局目录可能被多个项目共享，先盘点并停止所有受影响服务，不能运行中覆盖包或只重启当前项目。修改包后重新核验组合，经正式移除旧服务注册、更新绑定、重装注册再恢复原运行意图。若共享全局包已先被原地覆盖导致绑定漂移，不可通过删除绑定或切换本地路径绕过拒绝，而应按受控停服卸载路径恢复：先通过 `project-agent.mjs` / `longrun-service.mjs` / `components.mjs exec`（或显式启用 `{ allowDriftedTeardown: true }` 的宿主适配器）执行 `service stop` 与 `service uninstall`，再执行 `components.mjs --project <root> bind --source global --replace`，最后重装并按原意图启动；漂移状态下 `service start/install/restart`、`run`、`serve`、`watch`、`tick` 与 `knowledge sync` 仍严格拒绝。
 
 
 ### DSH 执行工具与依赖审计

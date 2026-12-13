@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveRuntime, syncKnowledge } from './knowledge.mjs';
-import { inspectComponents, bindComponents, assertManagedBindingHome } from './components.mjs';
+import { inspectComponents, bindComponents, assertManagedBindingHome, isServiceTeardownArgs } from './components.mjs';
 
 export function parseInvocation(argv, cwd = process.cwd()) {
   const args = [...argv];
@@ -41,7 +41,8 @@ export async function main(argv = process.argv.slice(2)) {
       bindComponents(project);
     }
   }
-  const { sdk, cliPath, nodeExecutable } = await resolveRuntime(project);
+  const teardown = isServiceTeardownArgs('js-superagent', args);
+  const { sdk, cliPath, nodeExecutable } = await resolveRuntime(project, teardown ? { allowDriftedTeardown: true } : {});
   const wrapper = fs.realpathSync(fileURLToPath(import.meta.url));
   if (args[0] === 'knowledge') {
     if (args.length !== 2 || !['check', 'sync'].includes(args[1])) throw Error('Use knowledge check|sync');

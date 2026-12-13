@@ -17,9 +17,9 @@ const regularFile = file => {
   return stat;
 };
 
-export async function resolveRuntime(projectRoot) {
-  const component = resolveComponent(projectRoot, 'js-superagent');
-  const sdk = await importComponent(projectRoot, 'js-superagent');
+export async function resolveRuntime(projectRoot, options = {}) {
+  const component = resolveComponent(projectRoot, 'js-superagent', options);
+  const sdk = await importComponent(projectRoot, 'js-superagent', options);
   if (typeof sdk.projectStateDirectory !== 'function' || typeof sdk.createProjectAgent !== 'function') throw Error('Required runtime interfaces are unavailable');
   return {sdk, cliPath:componentBin(component), packageRoot:component.packageRoot, version:component.version, nodeExecutable:component.nodeExecutable};
 }

@@ -2,7 +2,9 @@
 
 ## 当前组件组合
 
-skill `0.11.5` 支持 `js-superagent` `0.18.x`（`>= 0.18.0-alpha.0`，schema 18），继续搭配 `js-longrun` `0.2.0-alpha.8`。准确版本与实际组合测试、registry 发布、技能发布和部署状态分别验证；截至 2026-12-12，`js-superagent@0.18.0-alpha.5`（含 Codex/Cursor/DSH 最低版本向后兼容修复）已发布到 npm，且 `alpha` 与 `latest` 均指向 `0.18.0-alpha.5`。安装技能不自动替换组件。新 SDK 继续使用 schema 18 写者屏障；已有 schema 18 不再迁移，低于 18 的项目按[运行维护](operations.md)完成所需状态与作业配置迁移后才恢复执行。不要在公共安装流程里写入宿主的采集周期、命令路径、App 或账户信息。
+skill `0.11.6` 支持 `js-superagent` `0.18.x`（`>= 0.18.0-alpha.0`，显式收录 `0.18.0-alpha.0`–`0.18.0-alpha.7`，schema 14–18），推荐搭配 `js-superagent@0.18.0-alpha.7`（npm `alpha` 标签；`latest` 仍为 `0.18.0-alpha.5`）与 `js-longrun@0.2.0-alpha.9`（npm `alpha` 标签；`latest` 仍为 `0.2.0-alpha.8`）。准确版本与实际组合测试、registry 发布、技能发布和部署状态分别验证；安装技能不自动替换组件。
+
+从 `js-superagent@0.18.0-alpha.7` 起，全新 `init` 与 `project reinitialize` 直接初始化到 schema 18（`PRAGMA user_version = 18`、`runtime:minimum-version = 0.18.0-alpha.0` 与已绑定的 `instance:identity`），因此 `openProjectObserver` 和 `setup check` 无需再运行 `upgrade` 即可通过。若使用 `<= 0.18.0-alpha.6` 初始化新库，或升级既有的 schema 2–17 数据库，仍须按[运行维护](operations.md)显式运行 `project-agent.mjs --project <root> upgrade` 后再恢复执行。不要在公共安装流程里写入宿主的采集周期、命令路径、App 或账户信息。
 
 ## 先识别，再安装
 
@@ -39,7 +41,7 @@ node <skill>/scripts/components.mjs --project <root> bind --source global
 node <skill>/scripts/components.mjs --project <root> bind --source local
 ```
 
-绑定存放在 `~/.js-superagent-skill/projects/<真实项目路径的摘要>/components.json`，前台 CLI 和隔离测试可用 `JS_SUPERAGENT_SKILL_HOME` 指定根目录；当前受管服务不持久传递这个变量，使用非默认根目录时安装服务会明确拒绝，部署后台使用默认绑定根。使用工具生成与校验，不手工写路径编码或改记录制造一致。绑定保存准确 Node 路径/版本、组件包根/版本和清单摘要；后台不依赖交互 shell 的 PATH。已有绑定漂移或不可读时明确拒绝，不静默换到另一份包。绑定只选择程序，不初始化任务、迁移状态或授权执行。
+绑定存放在 `~/.js-superagent-skill/projects/<真实项目路径的摘要>/components.json`，前台 CLI 和隔离测试可用 `JS_SUPERAGENT_SKILL_HOME` 指定根目录；当前受管服务不持久传递这个变量，使用非默认根目录时安装服务会明确拒绝，部署后台使用默认绑定根。使用工具生成与校验，不手工写路径编码或改记录制造一致。绑定保存准确 Node 路径/版本、组件包根/版本和清单摘要；后台不依赖交互 shell 的 PATH。已有绑定漂移或不可读时，普通运行与启动（`service install/start/restart`、`run`、`serve`、`watch`、`tick`、`knowledge sync`）均严格拒绝，不静默换到另一份包；若共享全局包已在磁盘原地升级导致漂移，允许通过受控停服卸载路径恢复：先执行 `service stop` 和 `service uninstall`（仅当规范 `packageRoot`、包名和入口仍有效时放行），再运行 `components.mjs --project <root> bind --source global --replace`，最后重新 `service install` 与 `service start`。绑定只选择程序，不初始化任务、迁移状态或授权执行。
 
 新版绑定写入使用 SQLite 系统锁，进程退出或重启后自动释放，不以主机名或 PID 判断锁是否存活。`components.json.lock` 是持久的协议标记，不是正在运行的证明，不要删除；它同时阻止旧版目录锁写入器混入。升级后的绑定写入必须继续使用新版技能。遇到旧版遗留的 `.lock` 目录时仍保守拒绝，需核实原写入者，不自动清除未知目录。
 
@@ -85,12 +87,20 @@ DSH 的 Node 门槛单独核对，例如 `0.2.2-rc.5` 要求 Node >=24.9，不�
 
 先检查是否已有配置、注册身份和状态。已有项目使用 setup/status/health；只有明确的新部署才运行 `init`。不要用 `init`、`project reinitialize` 或删除数据库来处理升级。
 
-CLI 例子中的 `<root>` 都是目标项目绝对路径，使用组件绑定与知识包装入口：
+CLI 例子中的 `<root>` 都是目标项目绝对路径，按安全部署顺序依次完成组件绑定、初始化与受管服务安装（通用项目使用 `project-agent.mjs` 与 `longrun-service.mjs` 包装入口）：
 
 ```sh
-node <skill>/scripts/project-agent.mjs --project <root> --help
+node <skill>/scripts/components.mjs --project <root> bind --source global
+node <skill>/scripts/project-agent.mjs --project <root> init
+# 使用 <= 0.18.0-alpha.6 初始化或升级旧库时，再显式执行 upgrade；>= 0.18.0-alpha.7 新库已直接落在 schema 18
 node <skill>/scripts/project-agent.mjs --project <root> setup check
+node <skill>/scripts/project-agent.mjs --project <root> service install
+node <skill>/scripts/project-agent.mjs --project <root> service start
 node <skill>/scripts/project-agent.mjs --project <root> service health
+# 需要通用长期任务后台时（见 longrun-service.md）：
+node <skill>/scripts/longrun-service.mjs --project <root> service install --interval-seconds 3600 --open-rounds true
+node <skill>/scripts/longrun-service.mjs --project <root> service start
+node <skill>/scripts/longrun-service.mjs --project <root> service health
 ```
 
 新工单需要隔离时显式选择 `--workspace auto`；默认 in-place 不能被描述成独立工作区。SDK `.init()` 可能创建或迁移状态，不用它做“无副作用的安装检查”。

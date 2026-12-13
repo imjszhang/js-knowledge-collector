@@ -33,14 +33,15 @@ function loadBinding(root, options) {
 function installedServices(root) {
   const locations=[path.join(process.env.JS_SUPERAGENT_HOME??path.join(os.homedir(),'.js-superagent'),'projects'),
     path.join(process.env.JS_LONGRUN_HOME??path.join(os.homedir(),'.js-longrun'),'projects')];
-  const found=[];
+  const found=[], seen=new Set();
+  const record=(file,manifest)=>{const key=fs.realpathSync(file);if(seen.has(key))return;seen.add(key);found.push({file:key,manifest});};
   const anchor=path.join(root,'working/longrun/runtime-binding.json');
   if(fs.existsSync(anchor)) {
     const binding=read(anchor);
     if(binding.projectRoot!==root||!path.isAbsolute(binding.runtimeHome??'')||!path.isAbsolute(binding.runtimeDir??''))throw Error('Invalid existing longrun runtime binding');
     locations.push(path.join(binding.runtimeHome,'projects'));
     const manifest=path.join(binding.runtimeDir,'service.json');
-    if(fs.existsSync(manifest)&&read(manifest).projectRoot===root)found.push(manifest);
+    if(fs.existsSync(manifest)){const data=read(manifest);if(data.projectRoot===root)record(manifest,data);}
   }
   for(const directory of locations) {
     if(!fs.existsSync(directory))continue;
@@ -48,11 +49,24 @@ function installedServices(root) {
       if(!child.isDirectory())continue;
       for(const relative of ['service/manifest.json','service.json','manifest.json']) {
         const file=path.join(directory,child.name,relative); if(!fs.existsSync(file))continue;
-        try {if(read(file).projectRoot===root)found.push(file);}catch {throw Error('Cannot inspect existing service ownership');}
+        try {const data=read(file);if(data.projectRoot===root)record(file,data);}catch {throw Error('Cannot inspect existing service ownership');}
       }
     }
   }
   return found;
+}
+function hasProjectLocalPackages(root) {
+  const localModules=path.join(root,'node_modules');
+  return ['js-superagent','js-longrun','js-agent-runtime'].some(name=>Boolean(descriptor(localModules,name,'local')));
+}
+function isGlobalServiceEntry(service,globalRoots) {
+  const entry=service.manifest?.entrypoint??service.manifest?.cliPath;
+  if(typeof entry!=='string'||!path.isAbsolute(entry))return false;
+  let resolved; try {resolved=fs.realpathSync(entry);}catch {resolved=path.resolve(entry);}
+  return globalRoots.some(dir=>{
+    let realDir; try {realDir=fs.realpathSync(dir);}catch {realDir=path.resolve(dir);}
+    return resolved.startsWith(realDir+path.sep);
+  });
 }
 function globalDirectories(options) {
   if(options.globalRoots)return options.globalRoots.map(p=>path.resolve(p));
@@ -89,22 +103,55 @@ function descriptorAt(directory,name,source) {
     publicSubpaths:data.exports&&typeof data.exports==='object'?Object.keys(data.exports).filter(k=>k.startsWith('./')):[]};
 }
 function localDirectories(root,name) {return createRequire(path.join(root,'__component_probe__.cjs')).resolve.paths(name)??[];}
-function verifyBinding(value) {
+export function isServiceTeardownArgs(componentName,args) {
+  if(!Array.isArray(args))return false;
+  if(componentName==='js-superagent') {
+    return args.length===2&&args[0]==='service'&&(args[1]==='stop'||args[1]==='uninstall');
+  }
+  if(componentName==='js-longrun') {
+    const positional=[];
+    let seenRuntimeHome=false;
+    for(let i=0;i<args.length;i+=1) {
+      const token=args[i];
+      if(token==='--runtime-home') {
+        if(seenRuntimeHome||i+1>=args.length||!args[i+1]||args[i+1].startsWith('--'))return false;
+        seenRuntimeHome=true; i+=1; continue;
+      }
+      if(token.startsWith('-'))return false;
+      positional.push(token);
+    }
+    return positional.length===2&&positional[0]==='service'&&(positional[1]==='stop'||positional[1]==='uninstall');
+  }
+  return false;
+}
+function verifyBinding(value,{allowDriftedTeardown=false}={}) {
   if(fs.realpathSync(value.nodeExecutable)!==value.nodeExecutable||fs.realpathSync(process.execPath)!==value.nodeExecutable||process.versions.node!==value.nodeVersion) throw Error(`Bound Node changed; use ${value.nodeExecutable} or explicitly rebind the stopped deployment`);
+  const verified={}, drifted=[];
   for(const [name,saved] of Object.entries(value.components)) {
     if(!componentNames.includes(name)||saved.name!==name||!path.isAbsolute(saved.packageRoot??''))throw Error('Invalid bound component');
     const actual=descriptorAt(saved.packageRoot,name,saved.source);
-    if(!actual||actual.packageRoot!==saved.packageRoot||actual.version!==saved.version||actual.manifestSha256!==saved.manifestSha256)throw Error(`Bound component changed: ${name}; restore it or explicitly rebind the stopped deployment`);
+    if(!actual||actual.packageRoot!==saved.packageRoot)throw Error(`Bound component changed: ${name}; restore it or explicitly rebind the stopped deployment`);
+    const changed=actual.version!==saved.version||actual.manifestSha256!==saved.manifestSha256;
+    if(changed&&!allowDriftedTeardown)throw Error(`Bound component changed: ${name}; restore it or explicitly rebind the stopped deployment`);
+    if(changed)drifted.push(name);
+    verified[name]=changed?actual:saved;
   }
+  return {components:verified,drifted};
 }
 export function inspectComponents(projectRoot,options={}) {
   const root=project(projectRoot), binding=options.ignoreBinding?null:loadBinding(root,options);
-  if(binding) {verifyBinding(binding);return {project:root,bindingPath:componentBindingPath(root,options),bound:true,nodeExecutable:binding.nodeExecutable,nodeVersion:binding.nodeVersion,components:binding.components,selection:'binding',issues:relationshipIssues(binding.components,binding.nodeExecutable)};}
+  if(binding) {
+    const allowDriftedTeardown=options.allowDriftedTeardown===true;
+    const verified=verifyBinding(binding,{allowDriftedTeardown});
+    return {project:root,bindingPath:componentBindingPath(root,options),bound:true,nodeExecutable:binding.nodeExecutable,nodeVersion:binding.nodeVersion,components:verified.components,selection:'binding',...(verified.drifted.length?{drifted:verified.drifted}:{}),issues:relationshipIssues(verified.components,binding.nodeExecutable,{allowDriftedTeardown})};
+  }
   const services=installedServices(root), requested=options.source??process.env.JS_SUPERAGENT_COMPONENT_SOURCE??'auto';
   if(!['auto','global','local'].includes(requested))throw Error('Component source must be auto, global or local');
-  if(services.length&&requested==='global')throw Error('Existing service must be stopped and uninstalled before switching component source');
-  const mode=services.length?'local':requested;
-  const global=mode==='local'?[]:globalDirectories(options), components={};
+  const discoveredGlobal=requested==='local'?[]:globalDirectories(options);
+  const legacyLocalService=services.length>0&&hasProjectLocalPackages(root)&&services.some(service=>!isGlobalServiceEntry(service,discoveredGlobal));
+  if(legacyLocalService&&requested==='global')throw Error('Existing service must be stopped and uninstalled before switching component source');
+  const mode=legacyLocalService?'local':requested;
+  const global=mode==='local'?[]:discoveredGlobal, components={};
   for(const name of componentNames) {
     const candidates=[...global.map(directory=>({directory,source:'global'})),...(mode==='global'?[]:localDirectories(root,name).map(directory=>({directory,source:'local'})))];
     for(const candidate of candidates) {const item=descriptor(candidate.directory,name,candidate.source);if(item){components[name]=item;break;}}
@@ -117,7 +164,7 @@ export function inspectComponents(projectRoot,options={}) {
     }catch(error){if(!['ERR_MODULE_NOT_FOUND','MODULE_NOT_FOUND'].includes(error.code))throw error;}
   }
   return {project:root,bindingPath:componentBindingPath(root,options),bound:false,nodeExecutable:fs.realpathSync(process.execPath),nodeVersion:process.versions.node,components,
-    selection:services.length?'existing-service-local':mode,issues:relationshipIssues(components,process.execPath)};
+    selection:legacyLocalService?'existing-service-local':mode,issues:relationshipIssues(components,process.execPath)};
 }
 // Ask Node's ESM resolver for exports, conditional exports and subpath patterns.
 // Resolving imports does not evaluate the dependency. NODE_PATH is not used.
@@ -154,11 +201,13 @@ function matchesRange(version,range) {
     return parsed.every(m=>{const b=versionParts(m[2]),c=compare(v,b);switch(m[1]??'='){case '>=':return c>=0;case '<=':return c<=0;case '>':return c>0;case '<':return c<0;case '=':return c===0;case '~':return c>=0&&v[0]===b[0]&&v[1]===b[1];case '^':return c>=0&&(b[0]>0?v[0]===b[0]:b[1]>0?v[0]===0&&v[1]===b[1]:v[0]===0&&v[1]===0&&v[2]===b[2]);default:return false;}});
   });
 }
-function relationshipIssues(components,nodeExecutable) {
+function relationshipIssues(components,nodeExecutable,{allowDriftedTeardown=false}={}) {
   const issues=[], runtime=components['js-superagent'], longrun=components['js-longrun'], sdk=components['@larksuiteoapi/node-sdk'];
   for(const c of Object.values(components))if(c.engines?.node&&!matchesRange(process.versions.node,c.engines.node))issues.push(`${c.name} requires Node ${c.engines.node}; selected Node is ${process.versions.node}`);
-  if(longrun&&runtime&&(!longrun.peerDependencies?.['js-superagent']||!matchesRange(runtime.version,longrun.peerDependencies['js-superagent'])))issues.push(`js-longrun peer range does not accept selected js-superagent ${runtime.version}`);
-  if(runtime&&!isSupportedRuntimeVersion(runtime.version))issues.push(`Unsupported js-superagent ${runtime.version}; inspect compatibility before upgrading`);
+  if(!allowDriftedTeardown) {
+    if(longrun&&runtime&&(!longrun.peerDependencies?.['js-superagent']||!matchesRange(runtime.version,longrun.peerDependencies['js-superagent'])))issues.push(`js-longrun peer range does not accept selected js-superagent ${runtime.version}`);
+    if(runtime&&!isSupportedRuntimeVersion(runtime.version))issues.push(`Unsupported js-superagent ${runtime.version}; inspect compatibility before upgrading`);
+  }
   for(const [name,owner,dependency] of [['js-superagent',longrun,runtime],['@larksuiteoapi/node-sdk',runtime,sdk]]) {
     if(!owner)continue;
     try {
@@ -230,10 +279,21 @@ export async function main(argv=process.argv.slice(2)) {
     console.log(JSON.stringify(bindComponents(root,{source:args[1],replace:args[2]==='--replace'}),null,2));
   }else if(command==='exec') {
     if(!['js-superagent','js-longrun'].includes(args[0]))throw Error('exec supports js-superagent or js-longrun');
-    if(args.slice(1).some(a=>a==='--project'||a.startsWith('--project=')))throw Error('exec cannot override its selected project');
-    if(args[1]==='service'&&args[2]==='install')assertManagedBindingHome();
-    if(args[1]==='service'&&args[2]==='install'&&!inspectComponents(root).bound)throw Error('Bind components before installing a service: components.mjs --project <root> bind --source global|local');
-    const c=resolveComponent(root,args[0]); const result=spawnSync(c.nodeExecutable,[componentBin(c),'--project',root,...args.slice(1)],{stdio:'inherit',shell:false});
+    const componentName=args[0], nativeArgs=args.slice(1);
+    if(nativeArgs.some(a=>a==='--project'||a.startsWith('--project=')))throw Error('exec cannot override its selected project');
+    const positionals=[];
+    for(let i=0;i<nativeArgs.length;i+=1) {
+      if(nativeArgs[i]==='--all')continue;
+      if(nativeArgs[i].startsWith('-')){if(!nativeArgs[i].includes('='))i+=1;continue;}
+      positionals.push(nativeArgs[i]);
+    }
+    if(positionals[0]==='service'&&positionals[1]==='install') {
+      assertManagedBindingHome();
+      if(!inspectComponents(root).bound)throw Error('Bind components before installing a service: components.mjs --project <root> bind --source global|local');
+    }
+    const teardown=isServiceTeardownArgs(componentName,nativeArgs);
+    const c=resolveComponent(root,componentName,teardown?{allowDriftedTeardown:true}:{});
+    const result=spawnSync(c.nodeExecutable,[componentBin(c),'--project',root,...nativeArgs],{stdio:'inherit',shell:false});
     if(result.error)throw result.error;process.exitCode=result.status??1;
   }else throw Error('Use inspect, bind or exec');
 }

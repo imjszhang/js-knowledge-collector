@@ -30,7 +30,7 @@
 
 longrun 管理一个常驻 `watch` 和一个兜底 `tick` 定时入口；二者沿用同一个项目业务 wrapper。默认每小时检查，调整检查频率不修改各任务自身的冷却和额度。不要把 longrun 塞进 superagent 的 service manager，也不要另开飞书连接或消息消费者。
 
-支持观察合同的组合（js-superagent `0.15.0-alpha.21` / `0.15.0-alpha.22` / `0.15.0-alpha.23`、js-longrun `0.2.0-alpha.5`）在同一个 `watch` 内增加独立的状态核对，默认 30 秒。文件事件只负责加快读取；即使没有文件事件，watch 也通过公开只读 observer 核对持久状态。`--reconcile-interval-seconds` 调整这一观察周期，`--interval-seconds` 仍调整业务 tick；两者不得互相替代。新观察路径要求公开能力匹配，缺失能力时明确失败，不回退为每轮 `.init()`。
+支持观察合同的组合（js-superagent `0.15.0-alpha.21`+ / `0.18.x`、js-longrun `0.2.0-alpha.5`+，当前推荐 `0.18.0-alpha.7` + `0.2.0-alpha.9`）在同一个 `watch` 内增加独立的状态核对，默认 30 秒。文件事件只负责加快读取；即使没有文件事件，watch 也通过公开只读 observer 核对持久状态。`--reconcile-interval-seconds` 调整这一观察周期，`--interval-seconds` 仍调整业务 tick；两者不得互相替代。新观察路径要求公开能力匹配，缺失能力时明确失败，不回退为每轮 `.init()`。
 
 可信宿主可使用公开 `routes.reconcile` 核对多个待收尾事项。通用组件不读取宿主的业务表；宿主适配器负责自己的引用、锁及幂等更新。核对不能开启业务回合，暂停后的在途结果仍可按既有合同收尾。适配器的历史补缺与快速核对可以分开：启动及业务 tick 修复漏建记录，周期只读活跃记录；部署验收必须分别说明覆盖范围。
 
@@ -46,9 +46,24 @@ macOS 登录后台服务通过 longrun 的 `service install/start/stop/restart/s
 - `uninstall` 移除该部署的服务注册，保留任务与审核历史。不同任务共用后台，不因停用一个任务卸载整组服务。
 - `status/health/logs` 读取既有观察，不调用 `.init()`、collect、tick、patrol、自动恢复或消息发送。读不到时报告 unknown/unobserved/unavailable，不初始化来制造正常状态。
 
-安装时核对绑定的绝对 Node、入口、环境与路由；generic 项目可用组件检查确认的绝对 npm 包入口，已有宿主 wrapper 必须保留。不要把 PATH 查找或通用 CLI 替换当作自定义 SDK 业务路由迁移。入口参数是参数数组，不能拼接 shell 字符串。安装/启动的具体参数以该版本 help 为准；升级保持保存的参数，不将普通包 CLI 替换宿主入口。
+安装时核对绑定的绝对 Node、入口、环境与路由；通用项目应使用本技能提供的受管包装入口 `scripts/longrun-service.mjs`，使 launchd 启动的 `watch` 和 `tick` 始终先校验 `components.mjs` 绑定，而不是把裸全局 `js-longrun/bin/js-longrun.mjs` 写进 plist；已有宿主自定义业务 wrapper（如项目适配器）继续保留其原入口。不要把 PATH 查找或通用 CLI 替换当作自定义 SDK 业务路由迁移。入口参数是参数数组，不能拼接 shell 字符串。安装/启动的具体参数以该版本 help 为准；升级保持保存的参数，不将普通包 CLI 替换宿主入口。
 
-支持这些选项的版本可按以下形式安装。`<wrapper>` 是目标项目实际入口；示例的 `[]` 适用于入口本身已经确定项目的 wrapper，generic CLI 通常需要 `["--project","<root>"]`。仅已授权持续运行时才设置 `--open-rounds true` 并启动：
+### 通用项目的受管包装入口（`scripts/longrun-service.mjs`）
+
+`longrun-service.mjs` 与 `project-agent.mjs` 并列，遵循 `js-longrun@0.2.0-alpha.9` 的受管包装合同：
+
+- **同进程执行（同 PID 合同）**：校验 `components.mjs` 绑定后，在**同一进程内**直接导入并调用绑定 `js-longrun/cli` 的 `runCli(...)`，**绝不派生子进程**，确保 launchd 跟踪的 PID 与 `watch-owner.json` / `tick-owner.json` 记录的 PID 完全一致。
+- **安装默认钉死入口与绑定**：`service install` 要求默认 `~/.js-superagent-skill` 绑定目录（拒绝非默认 `JS_SUPERAGENT_SKILL_HOME`），默认将 `--entrypoint` 设为 `realpath(longrun-service.mjs)`、`--entry-args` 设为 `["--project","<规范项目根>"]`、`--node` 设为项目绑定的 Node 可执行文件，并拒绝改写为其他入口、项目或 Node。`service.json` 同时保存 `entryArgs` 与 `entryDigest`（修改包装脚本后须先停服再重装）。
+- **推荐安全部署顺序**：`components.mjs bind` → `project-agent.mjs init` → `project-agent.mjs service install/start` → `longrun-service.mjs service install/start`。仅在已授权持续运行时设置 `--open-rounds true` 并启动：
+
+```sh
+node <skill>/scripts/longrun-service.mjs --project <root> service install --interval-seconds 3600 --open-rounds true
+node <skill>/scripts/longrun-service.mjs --project <root> service start
+node <skill>/scripts/longrun-service.mjs --project <root> service status
+node <skill>/scripts/longrun-service.mjs --project <root> service health
+```
+
+自定义宿主业务 wrapper 可直接按以下形式安装（`<wrapper>` 为宿主入口；示例 `[]` 适用于入口本身已确定项目的 wrapper，并同样须在同进程内调用 `runCli`）：
 
 ```sh
 node <wrapper> service install --entrypoint <wrapper> --entry-args '[]' --node <absolute-node> --interval-seconds 3600 --open-rounds true
@@ -59,7 +74,19 @@ node <wrapper> service health
 
 上例按小时检查。部署已授权的 5 分钟任务时，将安装命令中的 `--interval-seconds 3600` 替换为 `--interval-seconds 300`，并验证任务定义、运行额度和后台保存的 `intervalSeconds`。首次验收等待系统定时器实际唤起，检查开轮、结算和下一次到期时间。
 
-`--runtime-home <absolute-directory>` 是 service 命令的本机目录选项；后续操作沿用已保存绑定，不在任务定义中设置它。安装先保存参数；启动失败时检查结构化原因，不重复安装覆盖归属记录。
+`--runtime-home <absolute-directory>` 是 service 命令的本机目录选项；生成的 plist 通过环境变量 `JS_LONGRUN_HOME`、`JS_LONGRUN_SERVICE_ID`、`LONGRUN_OPEN_ROUNDS` 传递归属与开轮开关，不向 `watch`/`tick` 追加 `--runtime-home` CLI 参数。`js-longrun@0.2.0-alpha.9` 修复了 macOS 下祖先目录含符号链接的 `--runtime-home` / `launchAgentsDir` 规范化（如 `/var`、`/tmp`、`/etc`），同时仍严格拒绝符号链接叶节点或越界路径；`service status` 同步暴露 `entryArgs`。launchd plist 的 `PATH` 为去重后的最小路径（`<realNodeBin>:/usr/bin:/bin:/usr/sbin:/sbin`），不继承交互式 shell 的 `PATH`，外部工具须使用显式路径或已绑定可执行文件。安装先保存参数；启动失败时检查结构化原因，不重复安装覆盖归属记录。
+
+### 绑定漂移后的受控恢复
+
+若共享全局包已在磁盘原地升级导致 `Bound component changed`：普通运行与启动（`watch`、`tick`、`service install/start/restart`）仍严格失败，且 `bind --replace` 会拒绝在仍有已注册服务时改写绑定。此时按以下受控顺序恢复（`service stop` / `service uninstall` 仅在规范 `packageRoot`、包名与清单/入口有效时放行，自定义宿主 wrapper 也可在 `stop`/`uninstall` 分支显式传入 `{ allowDriftedTeardown: true }`）：
+
+```sh
+node <skill>/scripts/longrun-service.mjs --project <root> service stop
+node <skill>/scripts/longrun-service.mjs --project <root> service uninstall
+node <skill>/scripts/components.mjs --project <root> bind --source global --replace
+node <skill>/scripts/longrun-service.mjs --project <root> service install --interval-seconds <原间隔> --open-rounds <原开关>
+node <skill>/scripts/longrun-service.mjs --project <root> service start
+```
 
 ## 健康检查怎样解释
 

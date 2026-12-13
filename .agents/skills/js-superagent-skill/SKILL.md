@@ -2,7 +2,7 @@
 name: js-superagent-skill
 description: 为项目建立 Project Agent，提供首次接入与下一步建议，设计、启用并长期维护任务：延续项目记录、安排周期执行、接入人工审核、调整任务与恢复故障。用户希望项目持续开展工作、安装后开始使用或管理已有长期任务时使用；具体业务创作遵循项目规则。
 metadata:
-  version: "0.11.5"
+  version: "0.11.6"
 ---
 
 # 为项目建立并维护 Project Agent
@@ -28,7 +28,7 @@ metadata:
 - **用外部入口驱动多阶段宿主流水线**：读 [受管流水线与外部触发接入](references/managed-pipelines.md)。采用明确请求路由、请求/结果交接文件与 `jobs set` 受管命令分离职责，不在提示词中临时拼装多步执行链。
 - **安装、接入、升级环境**：读 [安装与配置](references/setup.md)；实际安装需要且兼容的依赖。可先运行 `node <技能目录>/scripts/inspect.mjs --project <项目绝对路径>`，它仅检查安装，不初始化服务或连接账号。完成后按 [开始使用与交接](references/onboarding.md)交付具体任务入口、成果查看方式和项目化首用草稿；已授权首轮执行时跟进到实际成果或明确交接点。升级还读运行维护中的升级段。
 - **查看、维护、调整、暂停或恢复任务**：读 [运行维护](references/operations.md)。先区分只读检查、变更后续计划、取消在途执行与恢复失败；不要把用户的状态查询变成一次新执行。
-- **配置任务目录、管理 longrun 后台或迁移旧部署**：读 [长期任务目录与后台](references/longrun-service.md)。沿用项目身份和业务 wrapper，区分任务资料与机器运行文件，保留冻结历史与共用锁。
+- **配置任务目录、管理 longrun 后台或迁移旧部署**：读 [长期任务目录与后台](references/longrun-service.md)。沿用项目身份和既有业务 wrapper（通用项目通过 `scripts/longrun-service.mjs` 受管包装入口同进程运行，避免裸写全局 CLI），区分任务资料与机器运行文件，保留冻结历史与共用锁。
 - **飞书接入或审核问题**：读 [飞书接入](references/feishu.md)。采用一个项目一个 Lark/飞书 App，接入前核对 App 的项目归属；全局组件复用不包含 App 共用。已配置飞书的项目在部署、升级和恢复时都检查 bot 权限、真实历史读取及积压范围；诊断只读，真实消息与断线补收另按授权验收。生产卡片与答案使用 superagent 已有通道。
 
 ## 长期工作必须留下什么
