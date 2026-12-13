@@ -314,10 +314,12 @@ export async function scrape(url, options = {}) {
                 beforeGetHtml: extension ? (tabId, u) => extension.prepare(tabId, u) : null,
             });
 
-            const { tabId, html: htmlContent } = scrapeResult;
+            const { tabId, html: htmlContent, isReused, target } = scrapeResult;
             let extraData = {};
             if (extension) try { extraData = await extension.extractExtra(tabId, htmlContent, url) || {}; } catch (e) { log(`扩展提取额外数据失败: ${e.message}`); }
-            try { await browser.closeTab(tabId); } catch {}
+            if (!isReused) {
+                try { await browser.closeTab(tabId, target ? { target } : {}); } catch {}
+            }
 
             const scraper = new WebScraper(url, customUrlRules, { maxCommentPages });
             result = await scraper.scrapeFromHtml(htmlContent);

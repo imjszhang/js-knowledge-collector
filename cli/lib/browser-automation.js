@@ -37,6 +37,15 @@ class BrowserAutomation {
       logger: this.logger,
       modulePath: options.modulePath,
     });
+    this._tabTargets = new Map();
+  }
+
+  _withTarget(tabId, options = {}) {
+    if (options && options.target) return options;
+    if (tabId != null && this._tabTargets.has(String(tabId))) {
+      return { ...options, target: this._tabTargets.get(String(tabId)) };
+    }
+    return options;
   }
 
   // ============================================
@@ -66,39 +75,49 @@ class BrowserAutomation {
   }
 
   /**
-   * @returns {Promise<number>} 标签页 ID
+   * @returns {Promise<number|string>} 标签页 ID
    */
   async openUrl(url, tabId = null, windowId = null, options = {}) {
-    return this._client.openUrl(url, tabId, windowId, options);
+    const resolved = this._withTarget(tabId, options);
+    const openedTabId = await this._client.openUrl(url, tabId, windowId, resolved);
+    if (resolved?.target && openedTabId != null) {
+      this._tabTargets.set(String(openedTabId), resolved.target);
+    }
+    return openedTabId;
   }
 
   async closeTab(tabId, options = {}) {
-    return this._client.closeTab(tabId, options);
+    const resolved = this._withTarget(tabId, options);
+    try {
+      return await this._client.closeTab(tabId, resolved);
+    } finally {
+      if (tabId != null) this._tabTargets.delete(String(tabId));
+    }
   }
 
   /**
    * @returns {Promise<string>} HTML 内容
    */
   async getTabHtml(tabId, options = {}) {
-    return this._client.getTabHtml(tabId, options);
+    return this._client.getTabHtml(tabId, this._withTarget(tabId, options));
   }
 
   /**
    * @returns {Promise<any>} 执行结果
    */
   async executeScript(tabId, code, options = {}) {
-    return this._client.executeScript(tabId, code, options);
+    return this._client.executeScript(tabId, code, this._withTarget(tabId, options));
   }
 
   async injectCss(tabId, css, options = {}) {
-    return this._client.injectCss(tabId, css, options);
+    return this._client.injectCss(tabId, css, this._withTarget(tabId, options));
   }
 
   /**
    * @returns {Promise<Array>} cookies 数组
    */
   async getCookies(tabId, options = {}) {
-    return this._client.getCookies(tabId, options);
+    return this._client.getCookies(tabId, this._withTarget(tabId, options));
   }
 
   /**
@@ -266,29 +285,46 @@ class BrowserAutomation {
    * @returns {Promise<Object>} { tabId, isReused, url }
    */
   async openOrReuseTab(url, options = {}) {
-    const { exactMatch = true, requireComplete = true } = options;
+    const { exactMatch = true, requireComplete = true, target = null } = options;
+    const baseUrl = url.split('?')[0];
+    const matchesTab = (tab) => {
+      const tabUrl = String(tab?.url || '');
+      const urlMatch = exactMatch ? tabUrl === url : tabUrl.startsWith(baseUrl);
+      const statusMatch = requireComplete ? tab?.status === 'complete' : true;
+      return urlMatch && statusMatch;
+    };
 
     try {
       const tabsResult = await this.getTabs();
 
-      if (tabsResult.status === 'success' && tabsResult.tabs) {
-        const matchingTab = tabsResult.tabs.find(tab => {
-          const urlMatch = exactMatch
-            ? tab.url === url
-            : tab.url.startsWith(url.split('?')[0]);
-          const statusMatch = requireComplete ? tab.status === 'complete' : true;
-          return urlMatch && statusMatch;
-        });
-
-        if (matchingTab) {
-          this.logger.info(`复用已有标签页 ${matchingTab.id}: ${matchingTab.url}`);
-          return { tabId: matchingTab.id, isReused: true, url: matchingTab.url };
+      if (tabsResult.status === 'success') {
+        if (Array.isArray(tabsResult.browsers) && tabsResult.browsers.length > 0) {
+          const candidates = target
+            ? tabsResult.browsers.filter(b => b.clientId === target || b.browserName === target)
+            : tabsResult.browsers;
+          for (const browser of candidates) {
+            const matchingTab = (browser.tabs || []).find(matchesTab);
+            if (matchingTab) {
+              const ownerTarget = browser.clientId || browser.browserName || target || null;
+              if (ownerTarget) {
+                this._tabTargets.set(String(matchingTab.id), ownerTarget);
+              }
+              this.logger.info(`复用已有标签页 ${matchingTab.id}${ownerTarget ? ` (target=${ownerTarget})` : ''}: ${matchingTab.url}`);
+              return { tabId: matchingTab.id, isReused: true, url: matchingTab.url, target: ownerTarget };
+            }
+          }
+        } else if (Array.isArray(tabsResult.tabs)) {
+          const matchingTab = tabsResult.tabs.find(matchesTab);
+          if (matchingTab) {
+            this.logger.info(`复用已有标签页 ${matchingTab.id}: ${matchingTab.url}`);
+            return { tabId: matchingTab.id, isReused: true, url: matchingTab.url, target: target || null };
+          }
         }
       }
 
       this.logger.info(`创建新标签页: ${url}`);
-      const tabId = await this.openUrl(url);
-      return { tabId, isReused: false, url };
+      const tabId = await this.openUrl(url, null, null, target ? { target } : {});
+      return { tabId, isReused: false, url, target: target || null };
     } catch (error) {
       this.logger.error(`openOrReuseTab 失败: ${error.message}`);
       throw error;
@@ -302,16 +338,18 @@ class BrowserAutomation {
    * @param {Object} [options]
    * @param {boolean}  [options.reuseTab=true]     是否复用已有标签页
    * @param {boolean}  [options.closeAfter=true]   完成后是否关闭标签页
+   * @param {string}   [options.target]          指定目标浏览器 (clientId 或 browserName)
    * @param {number}   [options.loadTimeout=30000] 页面加载超时（毫秒）
    * @param {Object}   [options.contentWait]       内容等待配置（传递给 waitForContentReady）
    * @param {Function} [options.beforeGetHtml]     获取 HTML 前的钩子 async (tabId, url) => void
    * @param {Function} [options.afterGetHtml]      获取 HTML 后的钩子 async (tabId, html) => Object
-   * @returns {Promise<Object>} { tabId, html, isReused, extraData }
+   * @returns {Promise<Object>} { tabId, html, isReused, target, extraData }
    */
   async scrapePage(url, options = {}) {
     const {
       reuseTab = true,
       closeAfter = true,
+      target = null,
       loadTimeout = 30000,
       settleAfterLoadMs = 0,
       contentWait = null,
@@ -321,6 +359,7 @@ class BrowserAutomation {
 
     let tabId = null;
     let isReused = false;
+    let resolvedTarget = target || null;
 
     // 即刻移动版 URL 转换为 PC 版（浏览器模式需要）
     let finalUrl = url;
@@ -333,11 +372,12 @@ class BrowserAutomation {
     try {
       // 1. 打开或复用标签页
       if (reuseTab) {
-        const tabResult = await this.openOrReuseTab(finalUrl, { requireComplete: false });
+        const tabResult = await this.openOrReuseTab(finalUrl, { requireComplete: false, ...(target ? { target } : {}) });
         tabId = tabResult.tabId;
         isReused = tabResult.isReused;
+        resolvedTarget = tabResult.target || resolvedTarget;
       } else {
-        tabId = await this.openUrl(finalUrl);
+        tabId = await this.openUrl(finalUrl, null, null, target ? { target } : {});
         isReused = false;
       }
 
@@ -404,16 +444,16 @@ class BrowserAutomation {
       // 7. 关闭标签页（可选）
       if (closeAfter) {
         this.logger.info('关闭标签页...');
-        await this.closeTab(tabId);
+        await this.closeTab(tabId, resolvedTarget ? { target: resolvedTarget } : {});
         this.logger.info('标签页已关闭');
       }
 
-      return { tabId, html, isReused, extraData };
+      return { tabId, html, isReused, target: resolvedTarget, extraData };
     } catch (error) {
       this.logger.error(`scrapePage 失败: ${error.message}`);
 
       if (tabId && closeAfter) {
-        try { await this.closeTab(tabId); } catch {}
+        try { await this.closeTab(tabId, resolvedTarget ? { target: resolvedTarget } : {}); } catch {}
       }
 
       throw error;

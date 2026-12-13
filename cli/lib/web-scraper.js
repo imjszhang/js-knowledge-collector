@@ -167,6 +167,104 @@ import * as cheerio from 'cheerio';
 import fs from 'node:fs/promises';
 import { normalizePhotoUrl, normalizeImageUrls, normalizeVideoUrls, isAllowedMediaUrl } from './media/twimg.js';
 
+export function decodeWechatJsString(raw) {
+    if (!raw) return '';
+    let text = String(raw)
+        .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+        .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+        .replace(/\\n/g, '\n')
+        .replace(/\\r/g, '')
+        .replace(/\\t/g, '\t')
+        .replace(/\\'/g, "'")
+        .replace(/\\"/g, '"')
+        .replace(/\\\\/g, '\\');
+    text = text
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&nbsp;/g, ' ');
+    return text;
+}
+
+function sliceQuotedBalancedBlock(source, openIndex, openChar, closeChar) {
+    if (openIndex < 0 || source[openIndex] !== openChar) return '';
+    let depth = 0;
+    let quote = null;
+    for (let i = openIndex; i < source.length; i++) {
+        const ch = source[i];
+        if (quote) {
+            if (ch === '\\') {
+                i++;
+                continue;
+            }
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === "'" || ch === '"') {
+            quote = ch;
+            continue;
+        }
+        if (ch === openChar) depth++;
+        else if (ch === closeChar) {
+            depth--;
+            if (depth === 0) return source.slice(openIndex, i + 1);
+        }
+    }
+    return source.slice(openIndex);
+}
+
+function readWechatJsField(block, key) {
+    const re = new RegExp(`(?:^|[,{\\s])${key}\\s*:\\s*(?:(?:JsDecode|htmlDecode)\\(\\s*)?(?:'((?:\\\\.|[^'\\\\])*)'|"((?:\\\\.|[^"\\\\])*)")\\s*\\)?`);
+    const match = block.match(re);
+    if (!match) return '';
+    return decodeWechatJsString(match[1] ?? match[2] ?? '');
+}
+
+export function extractWechatCgiData(sourceText) {
+    const empty = { title: '', author: '', nickName: '', desc: '', coverUrl: '', content: '', imageUrls: [] };
+    const text = String(sourceText || '');
+    const cgiIdx = text.indexOf('window.cgiDataNew');
+    if (cgiIdx === -1) return empty;
+
+    const braceIdx = text.indexOf('{', cgiIdx);
+    const cgiBlock = braceIdx !== -1 ? sliceQuotedBalancedBlock(text, braceIdx, '{', '}') : '';
+    if (!cgiBlock) return empty;
+
+    const title = readWechatJsField(cgiBlock, 'title').trim();
+    const author = readWechatJsField(cgiBlock, 'author').trim();
+    const nickName = readWechatJsField(cgiBlock, 'nick_name').trim();
+    const desc = readWechatJsField(cgiBlock, 'desc').trim();
+    const coverUrl = readWechatJsField(cgiBlock, 'cdn_url').trim();
+
+    let content = readWechatJsField(cgiBlock, 'content_noencode').trim();
+    if (!content) {
+        const textPageMatch = cgiBlock.match(/text_page_info\s*:\s*\{\s*content\s*:\s*(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")/);
+        if (textPageMatch) {
+            content = decodeWechatJsString(textPageMatch[1] ?? textPageMatch[2] ?? '').trim();
+        }
+    }
+
+    const imageUrls = [];
+    const seenImages = new Set();
+    const picKeyMatch = cgiBlock.match(/picture_page_info_list\s*:\s*\[/);
+    if (picKeyMatch) {
+        const listOpenIdx = picKeyMatch.index + picKeyMatch[0].length - 1;
+        const listBlock = sliceQuotedBalancedBlock(cgiBlock, listOpenIdx, '[', ']');
+        for (const imgMatch of listBlock.matchAll(/cdn_url\s*:\s*(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")/g)) {
+            const url = decodeWechatJsString(imgMatch[1] ?? imgMatch[2] ?? '').trim();
+            if (/^https?:\/\//i.test(url) && !seenImages.has(url)) {
+                seenImages.add(url);
+                imageUrls.push(url);
+            }
+        }
+    }
+
+    return { title, author, nickName, desc, coverUrl, content, imageUrls };
+}
+
 class WebScraper {
     /**
      * 构造函数
@@ -732,33 +830,60 @@ class WebScraper {
 
     extractWechatContent() {
         const $ = this.$;
-        
+
+        let cgiSource = '';
+        $('script').each((_, el) => {
+            if (cgiSource) return;
+            const scriptText = $(el).text();
+            if (scriptText && scriptText.includes('window.cgiDataNew')) {
+                cgiSource = scriptText;
+            }
+        });
+        if (!cgiSource && typeof this.content === 'string' && this.content.includes('window.cgiDataNew')) {
+            cgiSource = this.content;
+        }
+        const cgi = extractWechatCgiData(cgiSource);
+
         // 提取标题
         const titleElement = $('.rich_media_title');
-        const title = titleElement.text().trim() || '未找到标题';
-
-        // 提取概述
-        const descMeta = $('meta[name="description"]');
-        const descText = descMeta.attr('content') || '未找到概述';
-
-        // 提取头图链接
-        const coverMeta = $('meta[property="og:image"]');
-        const coverUrl = coverMeta.attr('content') || '';
-
-        // 提取作者
-        const authorMeta = $('meta[name="author"]');
-        const authorText = authorMeta.attr('content') || '未找到作者';
+        const title = titleElement.text().trim() || cgi.title || '未找到标题';
 
         // 提取正文
         const contentDiv = $('.rich_media_content');
         let content = '';
-        
+
         if (contentDiv.length > 0) {
             content = this.extractTextWithNewlines(contentDiv);
-            content = content.replace(/\n\n+/g, '\n\n'); // 将多个连续的换行符替换为两个
+        }
+        if (!content.trim()) {
+            const fallbackDiv = $('#js_image_desc, #js_text_desc, .share_notice').first();
+            if (fallbackDiv.length > 0) {
+                content = fallbackDiv.text();
+            }
+        }
+        if (!content.trim() && cgi.content) {
+            content = cgi.content;
+        }
+
+        if (content.trim()) {
+            content = content.replace(/\n\n+/g, '\n\n').trim();
         } else {
             content = '未找到正文内容';
         }
+
+        // 提取概述
+        const descMeta = $('meta[name="description"]');
+        const domDesc = (descMeta.attr('content') || '').trim();
+        const descText = domDesc || cgi.desc || (content !== '未找到正文内容' ? content.replace(/\s+/g, ' ').slice(0, 140) : '未找到概述');
+
+        // 提取头图链接
+        const coverMeta = $('meta[property="og:image"]');
+        const coverUrl = (coverMeta.attr('content') || '').trim() || cgi.coverUrl || cgi.imageUrls[0] || '';
+
+        // 提取作者
+        const authorMeta = $('meta[name="author"]');
+        const domAuthor = (authorMeta.attr('content') || '').trim();
+        const authorText = domAuthor || cgi.author || cgi.nickName || '未找到作者';
 
         return {
             title,
@@ -766,6 +891,7 @@ class WebScraper {
             description: descText,
             author: authorText,
             content,
+            ...(cgi.imageUrls.length > 0 ? { image_urls: cgi.imageUrls } : {}),
             source_url: this.url
         };
     }

@@ -25,7 +25,7 @@ class WechatScrapeExtension extends BaseScrapeExtension {
    */
   getContentWaitConfig(url) {
     return {
-      selector: '#js_content, .rich_media_content',
+      selector: '#js_content, .rich_media_content, #js_image_desc, #js_text_desc, .share_notice',
       minContentLength: 80,
       timeout: 25000,
       checkInterval: 1000,
