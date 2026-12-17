@@ -101,6 +101,7 @@
 
 - 同步核对三处超时预算，使其相互覆盖而不是提前掐断：宿主单阶段超时 < `profile.timeoutMs`（上限 `3600000` ms） ≤ `limits.backgroundTimeoutMs`（上限 `3600000` ms），且 Worker 执行器 `timeoutMs` 足够覆盖等待整条流水线完成。
 - 在宿主侧设置合理的单阶段硬超时、资源上限与进程清理，避免后台挂死长期占用执行槽位。
+- 在受管 `jobs:settings` 的 `kind: "command"` profile 中配置 `command` 时，优先使用稳定的 Node 符号链接路径（如 `/opt/homebrew/opt/node@24/bin/node`）或命令名 `node`（配合受控 `PATH`），避免写死带补丁小版本号的 Homebrew Cellar 路径（如 `/opt/homebrew/Cellar/node@24/24.22.1/bin/node`），防止 `brew upgrade` 清理旧 Cellar 目录后受管任务失败。
 
 ### 6. `js-agent-runtime` 作为宿主内部适配层
 

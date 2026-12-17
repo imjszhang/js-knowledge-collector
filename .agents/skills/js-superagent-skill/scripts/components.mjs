@@ -124,8 +124,21 @@ export function isServiceTeardownArgs(componentName,args) {
   }
   return false;
 }
+function realpathOrNull(target) {
+  if(typeof target!=='string'||!path.isAbsolute(target))return null;
+  try {return fs.realpathSync(target);}catch {return null;}
+}
+function isCompatibleNode(boundVersion,currentVersion,components) {
+  const bound=versionParts(boundVersion), current=versionParts(currentVersion);
+  if(!bound||!current||current[0]!==bound[0])return false;
+  return Object.values(components).every(c=>!c?.engines?.node||matchesRange(currentVersion,c.engines.node));
+}
 function verifyBinding(value,{allowDriftedTeardown=false}={}) {
-  if(fs.realpathSync(value.nodeExecutable)!==value.nodeExecutable||fs.realpathSync(process.execPath)!==value.nodeExecutable||process.versions.node!==value.nodeVersion) throw Error(`Bound Node changed; use ${value.nodeExecutable} or explicitly rebind the stopped deployment`);
+  const currentExecutable=fs.realpathSync(process.execPath), currentVersion=process.versions.node;
+  const boundExecutable=realpathOrNull(value.nodeExecutable);
+  const exactNode=boundExecutable===value.nodeExecutable&&currentExecutable===value.nodeExecutable&&currentVersion===value.nodeVersion;
+  const compatibleNode=exactNode||isCompatibleNode(value.nodeVersion,currentVersion,value.components);
+  if(!compatibleNode&&!allowDriftedTeardown) throw Error(`Bound Node changed; use ${value.nodeExecutable} or explicitly rebind the stopped deployment`);
   const verified={}, drifted=[];
   for(const [name,saved] of Object.entries(value.components)) {
     if(!componentNames.includes(name)||saved.name!==name||!path.isAbsolute(saved.packageRoot??''))throw Error('Invalid bound component');
@@ -136,14 +149,16 @@ function verifyBinding(value,{allowDriftedTeardown=false}={}) {
     if(changed)drifted.push(name);
     verified[name]=changed?actual:saved;
   }
-  return {components:verified,drifted};
+  return {components:verified,drifted,nodeExecutable:exactNode?value.nodeExecutable:currentExecutable,nodeVersion:exactNode?value.nodeVersion:currentVersion,nodeDrifted:!exactNode};
 }
 export function inspectComponents(projectRoot,options={}) {
   const root=project(projectRoot), binding=options.ignoreBinding?null:loadBinding(root,options);
   if(binding) {
     const allowDriftedTeardown=options.allowDriftedTeardown===true;
     const verified=verifyBinding(binding,{allowDriftedTeardown});
-    return {project:root,bindingPath:componentBindingPath(root,options),bound:true,nodeExecutable:binding.nodeExecutable,nodeVersion:binding.nodeVersion,components:verified.components,selection:'binding',...(verified.drifted.length?{drifted:verified.drifted}:{}),issues:relationshipIssues(verified.components,binding.nodeExecutable,{allowDriftedTeardown})};
+    return {project:root,bindingPath:componentBindingPath(root,options),bound:true,nodeExecutable:verified.nodeExecutable,nodeVersion:verified.nodeVersion,
+      ...(verified.nodeDrifted?{nodeDrifted:true,boundNodeExecutable:binding.nodeExecutable,boundNodeVersion:binding.nodeVersion}:{}),
+      components:verified.components,selection:'binding',...(verified.drifted.length?{drifted:verified.drifted}:{}),issues:relationshipIssues(verified.components,verified.nodeExecutable,{allowDriftedTeardown})};
   }
   const services=installedServices(root), requested=options.source??process.env.JS_SUPERAGENT_COMPONENT_SOURCE??'auto';
   if(!['auto','global','local'].includes(requested))throw Error('Component source must be auto, global or local');
@@ -203,8 +218,8 @@ function matchesRange(version,range) {
 }
 function relationshipIssues(components,nodeExecutable,{allowDriftedTeardown=false}={}) {
   const issues=[], runtime=components['js-superagent'], longrun=components['js-longrun'], sdk=components['@larksuiteoapi/node-sdk'];
-  for(const c of Object.values(components))if(c.engines?.node&&!matchesRange(process.versions.node,c.engines.node))issues.push(`${c.name} requires Node ${c.engines.node}; selected Node is ${process.versions.node}`);
   if(!allowDriftedTeardown) {
+    for(const c of Object.values(components))if(c.engines?.node&&!matchesRange(process.versions.node,c.engines.node))issues.push(`${c.name} requires Node ${c.engines.node}; selected Node is ${process.versions.node}`);
     if(longrun&&runtime&&(!longrun.peerDependencies?.['js-superagent']||!matchesRange(runtime.version,longrun.peerDependencies['js-superagent'])))issues.push(`js-longrun peer range does not accept selected js-superagent ${runtime.version}`);
     if(runtime&&!isSupportedRuntimeVersion(runtime.version))issues.push(`Unsupported js-superagent ${runtime.version}; inspect compatibility before upgrading`);
   }

@@ -2,7 +2,7 @@
 
 ## 当前组件组合
 
-skill `0.11.6` 支持 `js-superagent` `0.18.x`（`>= 0.18.0-alpha.0`，显式收录 `0.18.0-alpha.0`–`0.18.0-alpha.7`，schema 14–18），推荐搭配 `js-superagent@0.18.0-alpha.7`（npm `alpha` 标签；`latest` 仍为 `0.18.0-alpha.5`）与 `js-longrun@0.2.0-alpha.9`（npm `alpha` 标签；`latest` 仍为 `0.2.0-alpha.8`）。准确版本与实际组合测试、registry 发布、技能发布和部署状态分别验证；安装技能不自动替换组件。
+skill `0.11.7` 支持 `js-superagent` `0.18.x`（`>= 0.18.0-alpha.0`，显式收录 `0.18.0-alpha.0`–`0.18.0-alpha.7`，schema 14–18），推荐搭配 `js-superagent@0.18.0-alpha.7`（npm `alpha` 标签；`latest` 仍为 `0.18.0-alpha.5`）与 `js-longrun@0.2.0-alpha.9`（npm `alpha` 标签；`latest` 仍为 `0.2.0-alpha.8`）。准确版本与实际组合测试、registry 发布、技能发布和部署状态分别验证；安装技能不自动替换组件。
 
 从 `js-superagent@0.18.0-alpha.7` 起，全新 `init` 与 `project reinitialize` 直接初始化到 schema 18（`PRAGMA user_version = 18`、`runtime:minimum-version = 0.18.0-alpha.0` 与已绑定的 `instance:identity`），因此 `openProjectObserver` 和 `setup check` 无需再运行 `upgrade` 即可通过。若使用 `<= 0.18.0-alpha.6` 初始化新库，或升级既有的 schema 2–17 数据库，仍须按[运行维护](operations.md)显式运行 `project-agent.mjs --project <root> upgrade` 后再恢复执行。不要在公共安装流程里写入宿主的采集周期、命令路径、App 或账户信息。
 
@@ -41,7 +41,7 @@ node <skill>/scripts/components.mjs --project <root> bind --source global
 node <skill>/scripts/components.mjs --project <root> bind --source local
 ```
 
-绑定存放在 `~/.js-superagent-skill/projects/<真实项目路径的摘要>/components.json`，前台 CLI 和隔离测试可用 `JS_SUPERAGENT_SKILL_HOME` 指定根目录；当前受管服务不持久传递这个变量，使用非默认根目录时安装服务会明确拒绝，部署后台使用默认绑定根。使用工具生成与校验，不手工写路径编码或改记录制造一致。绑定保存准确 Node 路径/版本、组件包根/版本和清单摘要；后台不依赖交互 shell 的 PATH。已有绑定漂移或不可读时，普通运行与启动（`service install/start/restart`、`run`、`serve`、`watch`、`tick`、`knowledge sync`）均严格拒绝，不静默换到另一份包；若共享全局包已在磁盘原地升级导致漂移，允许通过受控停服卸载路径恢复：先执行 `service stop` 和 `service uninstall`（仅当规范 `packageRoot`、包名和入口仍有效时放行），再运行 `components.mjs --project <root> bind --source global --replace`，最后重新 `service install` 与 `service start`。绑定只选择程序，不初始化任务、迁移状态或授权执行。
+绑定存放在 `~/.js-superagent-skill/projects/<真实项目路径的摘要>/components.json`，前台 CLI 和隔离测试可用 `JS_SUPERAGENT_SKILL_HOME` 指定根目录；当前受管服务不持久传递这个变量，使用非默认根目录时安装服务会明确拒绝，部署后台使用默认绑定根。使用工具生成与校验，不手工写路径编码或改记录制造一致。绑定保存准确 Node 路径/版本、组件包根/版本和清单摘要；后台不依赖交互 shell 的 PATH。若宿主仅为同主版本 Node 补丁/次版本升级（例如 Homebrew 升级 `node@24` 小版本并清理旧 Cellar 目录），只要当前运行 Node 与原绑定同主版本且满足所有已绑定组件的 `engines.node` 范围，`components.mjs` 会向后兼容并使用当前 Node 路径继续运行；若发生跨主版本 Node 变更或组件包已漂移，普通运行与启动（`service install/start/restart`、`run`、`serve`、`watch`、`tick`、`knowledge sync`）仍严格拒绝，不静默换到另一份包，此时可通过受控停服卸载路径恢复：先执行 `service stop` 和 `service uninstall`（对组件漂移仅当规范 `packageRoot`、包名和入口仍有效时放行，对 Node 漂移回落到当前进程可执行文件完成停服卸载），再运行 `components.mjs --project <root> bind --source global --replace`，最后重新 `service install` 与 `service start`。绑定只选择程序，不初始化任务、迁移状态或授权执行。
 
 新版绑定写入使用 SQLite 系统锁，进程退出或重启后自动释放，不以主机名或 PID 判断锁是否存活。`components.json.lock` 是持久的协议标记，不是正在运行的证明，不要删除；它同时阻止旧版目录锁写入器混入。升级后的绑定写入必须继续使用新版技能。遇到旧版遗留的 `.lock` 目录时仍保守拒绝，需核实原写入者，不自动清除未知目录。
 

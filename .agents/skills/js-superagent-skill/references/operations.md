@@ -118,7 +118,7 @@ plan 描述下一份计划，不等于旧工单将改用该计划；报告定义
 
 schema 17 不允许旧写者写入。恢复前且没有新事实时可按一致备份回退；产生新输入或外发事实后，不能只降级包或覆盖旧状态库，应保全新事实并采用受支持的前向修复。knowledge 兼容矩阵仅验证读取/同步布局，不代表可自动升级、降级或改变执行预算。
 
-组件来源与迁移按[共享组件与已有项目迁移](setup.md)。0.8.0 对新部署默认复用全局组件，已绑定部署不自动换版。升级前检查绑定中的 Node、包根、准确版本和清单摘要；全局目录可能被多个项目共享，先盘点并停止所有受影响服务，不能运行中覆盖包或只重启当前项目。修改包后重新核验组合，经正式移除旧服务注册、更新绑定、重装注册再恢复原运行意图。若共享全局包已先被原地覆盖导致绑定漂移，不可通过删除绑定或切换本地路径绕过拒绝，而应按受控停服卸载路径恢复：先通过 `project-agent.mjs` / `longrun-service.mjs` / `components.mjs exec`（或显式启用 `{ allowDriftedTeardown: true }` 的宿主适配器）执行 `service stop` 与 `service uninstall`，再执行 `components.mjs --project <root> bind --source global --replace`，最后重装并按原意图启动；漂移状态下 `service start/install/restart`、`run`、`serve`、`watch`、`tick` 与 `knowledge sync` 仍严格拒绝。
+组件来源与迁移按[共享组件与已有项目迁移](setup.md)。0.8.0 对新部署默认复用全局组件，已绑定部署不自动换版。升级前检查绑定中的 Node、包根、准确版本和清单摘要；同主版本 Node 小版本升级且满足各组件 `engines.node` 时保持向后兼容，跨主版本升级或更换 Cellar/LaunchAgent 路径建议在停服后重新 `bind --replace` 并重装服务。全局目录可能被多个项目共享，先盘点并停止所有受影响服务，不能运行中覆盖包或只重启当前项目。修改包后重新核验组合，经正式移除旧服务注册、更新绑定、重装注册再恢复原运行意图。若共享全局包已先被原地覆盖导致绑定漂移，或跨主版本升级导致旧 `nodeExecutable` 失效，不可通过删除绑定或切换本地路径绕过拒绝，而应按受控停服卸载路径恢复：先通过 `project-agent.mjs` / `longrun-service.mjs` / `components.mjs exec`（或显式启用 `{ allowDriftedTeardown: true }` 的宿主适配器）执行 `service stop` 与 `service uninstall`，再执行 `components.mjs --project <root> bind --source global --replace`，最后重装并按原意图启动；跨主版本 Node 漂移或组件包漂移状态下，`service start/install/restart`、`run`、`serve`、`watch`、`tick` 与 `knowledge sync` 仍严格拒绝。
 
 
 ### DSH 执行工具与依赖审计
