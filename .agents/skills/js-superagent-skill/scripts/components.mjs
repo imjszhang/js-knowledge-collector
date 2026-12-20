@@ -128,6 +128,36 @@ function realpathOrNull(target) {
   if(typeof target!=='string'||!path.isAbsolute(target))return null;
   try {return fs.realpathSync(target);}catch {return null;}
 }
+// Mesh owns the interpreter for enrolled background deployments. A foreground
+// caller can still use a compatible Node without changing service ownership.
+export function managedNode(projectRoot) {
+  const root=project(projectRoot);
+  const base=path.join(os.homedir(),'.local/share/js-mesh');
+  const file=path.join(base,'project-agent/pins',sha(root)+'.json');
+  let st;
+  try {st=fs.lstatSync(file);}catch(error){if(error.code==='ENOENT')return null;throw error;}
+  if(!st.isFile()||st.nlink!==1||st.size>2048||st.mode&0o077||st.uid!==process.getuid()||fs.realpathSync(file)!==file)
+    throw Error('Unsafe JS Mesh runtime pin');
+  const pin=read(file);
+  const executable=path.join(base,'node-runtime/current/bin/node');
+  if(pin.schemaVersion!==1||pin.project!==sha(root)||pin.node!=='mesh'||
+     realpathOrNull(executable)!==executable||!fs.statSync(executable).isFile())
+    throw Error('JS Mesh runtime unavailable or pin changed');
+  return executable;
+}
+function pinnedInterpreter(root, binding, verified) {
+  const executable=managedNode(root);
+  if(!executable)return verified;
+  if(binding.nodeExecutable!==executable)throw Error('JS Mesh Node drift: repair the stopped deployment');
+  if(executable===verified.nodeExecutable)return verified;
+  const result=spawnSync(executable,['-p','process.versions.node'],{
+    encoding:'utf8',timeout:5000,maxBuffer:1024,env:{PATH:'/usr/bin:/bin'}
+  });
+  const version=result.stdout?.trim();
+  if(result.status!==0||!isCompatibleNode(binding.nodeVersion,version,binding.components))
+    throw Error('Incompatible JS Mesh Node');
+  return {...verified,nodeExecutable:executable,nodeVersion:version,nodeDrifted:binding.nodeVersion!==version};
+}
 function isCompatibleNode(boundVersion,currentVersion,components) {
   const bound=versionParts(boundVersion), current=versionParts(currentVersion);
   if(!bound||!current||current[0]!==bound[0])return false;
@@ -155,7 +185,8 @@ export function inspectComponents(projectRoot,options={}) {
   const root=project(projectRoot), binding=options.ignoreBinding?null:loadBinding(root,options);
   if(binding) {
     const allowDriftedTeardown=options.allowDriftedTeardown===true;
-    const verified=verifyBinding(binding,{allowDriftedTeardown});
+    const checked=verifyBinding(binding,{allowDriftedTeardown});
+    const verified=allowDriftedTeardown?checked:pinnedInterpreter(root,binding,checked);
     return {project:root,bindingPath:componentBindingPath(root,options),bound:true,nodeExecutable:verified.nodeExecutable,nodeVersion:verified.nodeVersion,
       ...(verified.nodeDrifted?{nodeDrifted:true,boundNodeExecutable:binding.nodeExecutable,boundNodeVersion:binding.nodeVersion}:{}),
       components:verified.components,selection:'binding',...(verified.drifted.length?{drifted:verified.drifted}:{}),issues:relationshipIssues(verified.components,verified.nodeExecutable,{allowDriftedTeardown})};
@@ -250,7 +281,26 @@ export function resolveComponent(projectRoot,specifier,options={}) {
   if(!entry.startsWith(component.packageRoot+path.sep))throw Error(`Public export escapes selected component: ${specifier}`);
   return {...component,entry,nodeExecutable:selected.nodeExecutable,nodeVersion:selected.nodeVersion,bound:selected.bound};
 }
-export async function importComponent(projectRoot,specifier,options={}) {return import(pathToFileURL(resolveComponent(projectRoot,specifier,options).entry).href);}
+export async function importComponent(projectRoot,specifier,options={}) {
+  const selected=resolveComponent(projectRoot,specifier,options);
+  const api=await import(pathToFileURL(selected.entry).href);
+  if(specifier!=='js-longrun/cli'||options.allowDriftedTeardown||!managedNode(projectRoot))return api;
+  // Host adapters can call handleGenericCommand without the generic wrapper.
+  return {...api,handleGenericCommand(input) {
+    if(input.command==='service'&&input.taskId==='install'){
+      const root=project(projectRoot);
+      const node=managedNode(root);
+      const flags=new Map(input.flags);
+      if(!node||!selected.bound||selected.nodeExecutable!==node||project(input.root)!==root||
+         (flags.has('node')&&realpathOrNull(path.resolve(root,flags.get('node')))!==node)||
+         (input.serviceOptions?.nodePath&&realpathOrNull(input.serviceOptions.nodePath)!==node))
+        throw Error('Managed Longrun requires the JS Mesh Node');
+      flags.set('node',node);
+      input={...input,flags};
+    }
+    return api.handleGenericCommand(input);
+  }};
+}
 export function componentBin(component) {
   const manifest=read(path.join(component.packageRoot,'package.json'));
   const bin=typeof manifest.bin==='string'?manifest.bin:manifest.bin?.[component.name];
@@ -264,6 +314,9 @@ export function assertManagedBindingHome() {
 }
 export function bindComponents(projectRoot,options={}) {
   const root=project(projectRoot), file=componentBindingPath(root,options);
+  const required=managedNode(root);
+  if(required&&fs.realpathSync(process.execPath)!==required)
+    throw Error('JS Mesh manages this deployment. Run bind using '+required);
   fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
   return withBindingLock(file, () => {
   const existing=loadBinding(root,options);
@@ -304,6 +357,7 @@ export async function main(argv=process.argv.slice(2)) {
     }
     if(positionals[0]==='service'&&positionals[1]==='install') {
       assertManagedBindingHome();
+      if(managedNode(root))throw Error('Use the project service wrapper with JS Mesh Node for managed installs');
       if(!inspectComponents(root).bound)throw Error('Bind components before installing a service: components.mjs --project <root> bind --source global|local');
     }
     const teardown=isServiceTeardownArgs(componentName,nativeArgs);
