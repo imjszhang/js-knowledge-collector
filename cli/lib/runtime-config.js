@@ -69,9 +69,37 @@ export function resolveRuntimeConfig(overrides = {}, env = process.env) {
     }
     if (typeof videoArchive.language !== 'string' || !/^(?:auto|[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)$/.test(videoArchive.language)) throw configError('videoArchive.language must be auto or a language code');
     if (videoArchive.enabled && !videoArchive.repoPath) throw configError('videoArchive.enabled requires videoArchive.repoPath');
-    const llm = { ...file.llm, ...clean({ baseURL: env.LLM_API_BASE_URL, apiKey: env.LLM_API_KEY, model: env.LLM_API_MODEL, reasoningEffort: env.LLM_REASONING_EFFORT, proxy: env.LLM_HTTP_PROXY ?? env.LLM_PROXY }), ...clean(overrides.llm) };
-    const vision = { ...llm, model: 'deepseek-flash', reasoningEffort: 'low', ...file.vision, ...clean(overrides.vision) };
+    const llm = {
+        ...file.llm,
+        ...clean({
+            provider: env.LLM_PROVIDER,
+            executable: env.LLM_CODEX_EXECUTABLE,
+            codexHome: env.LLM_CODEX_HOME,
+            baseURL: env.LLM_API_BASE_URL,
+            apiKey: env.LLM_API_KEY,
+            model: env.LLM_API_MODEL,
+            reasoningEffort: env.LLM_REASONING_EFFORT,
+            proxy: env.LLM_HTTP_PROXY ?? env.LLM_PROXY,
+        }),
+        ...clean(overrides.llm),
+    };
+    const visionDefaultModel = llm.provider === 'codex' ? (llm.model || 'gpt-6.2-sol') : 'deepseek-flash';
+    const vision = { ...llm, model: visionDefaultModel, reasoningEffort: 'low', ...file.vision, ...clean(overrides.vision) };
     for (const [name, options] of [['llm', llm], ['vision', vision]]) {
+        if (options.provider !== undefined && !['openai', 'codex'].includes(options.provider)) {
+            throw configError(`${name}.provider must be openai or codex`);
+        }
+        if (options.executable !== undefined) {
+            if (typeof options.executable !== 'string' || !options.executable.trim()) {
+                throw configError(`${name}.executable must be a nonempty string`);
+            }
+            if (options.executable.startsWith('~/')) {
+                options.executable = path.join(os.homedir(), options.executable.slice(2));
+            }
+        }
+        if (options.codexHome !== undefined) {
+            options.codexHome = absolute(options.codexHome, base);
+        }
         if (options.reasoningEffort !== undefined && !['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(options.reasoningEffort)) throw configError(`${name}.reasoningEffort is invalid`);
     }
     return {

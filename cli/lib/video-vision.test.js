@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { analyzeArchivedVideo } from './video-vision.js';
+import { analyzeArchivedVideo, resolveMediaBinary } from './video-vision.js';
 
 async function fixture(t) {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kc-vision-'));
@@ -124,4 +124,20 @@ test('provider errors retain sanitized diagnostics and explicit bounded-retry cl
         });
     }
     assert.equal(await fs.stat(path.join(f.root, 'video-vision')).catch(() => null), null);
+});
+
+test('resolveMediaBinary falls back to known bin dirs when PATH omits Homebrew', async t => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kc-bin-'));
+    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    const bin = path.join(dir, 'ffprobe-test-bin');
+    await fs.writeFile(bin, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    assert.equal(
+        resolveMediaBinary('ffprobe-test-bin', { env: { PATH: '/nonexistent' }, fallbackDirs: [dir] }),
+        bin,
+    );
+    assert.equal(
+        resolveMediaBinary('definitely-missing-media-bin', { env: { PATH: '/nonexistent' }, fallbackDirs: [dir] }),
+        'definitely-missing-media-bin',
+    );
+    assert.equal(resolveMediaBinary(bin, { env: { PATH: '' }, fallbackDirs: [] }), bin);
 });

@@ -5,6 +5,7 @@ import { openDatabase } from './db-config.js';
 import { resolveRuntimeConfig } from './runtime-config.js';
 import { exportArticles } from './exporter.js';
 import { createRedactor, redactError } from './redact.js';
+import { isLlmConfigured } from './llm.js';
 
 export class KnowledgeError extends Error {
     constructor(code, message, retryable = false, options) {
@@ -102,7 +103,7 @@ export function createKnowledgeService(config = resolveRuntimeConfig()) {
                 try { await jobs.connect(); worker = await jobs.workerStatus(); queue = await jobs.queueStatus(); } finally { await jobs.close(); }
             }
             return sanitize({ store, paths: { dataDir: config.dataDir, dbPath: config.dbPath, workDir: config.workDir, exportDir: config.exportDir, jobsDbPath: config.jobsDbPath },
-                llm: { configured: !!(config.llm?.apiKey && config.llm?.baseURL), model: config.llm?.model || null },
+                llm: { configured: isLlmConfigured(config.llm), provider: config.llm?.provider || 'openai', model: config.llm?.model || null },
                 videoArchive: { enabled: !!config.videoArchive?.enabled, repoPath: config.videoArchive?.repoPath || null, workerHealth: 'not_checked' },
                 browser: { installed: browserInstalled, connection: 'not_checked' }, flomo: { configured: !!config.flomo?.apiUrl }, worker,
                 queue, processing: { mode: config.worker?.mode || 'continuous', schedule: config.schedule,

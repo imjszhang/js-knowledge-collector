@@ -94,3 +94,30 @@ test('vision inherits the gateway but has independent model and reasoning settin
     assert.equal(c.llm.reasoningEffort, undefined);
     assert.throws(() => resolveRuntimeConfig({ configPath, vision: { reasoningEffort: 'invalid' } }, {}), { code: 'CONFIG_INVALID' });
 });
+
+test('codex provider configuration validates options and inherits settings to vision', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kc-codex-config-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const configPath = path.join(dir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({
+        llm: {
+            provider: 'codex',
+            executable: '/opt/homebrew/bin/codex',
+            model: 'gpt-6.2-sol',
+            reasoningEffort: 'low',
+            proxy: 'http://127.0.0.1:8081',
+        },
+    }));
+    const c = resolveRuntimeConfig({ configPath }, {});
+    assert.equal(c.llm.provider, 'codex');
+    assert.equal(c.llm.executable, '/opt/homebrew/bin/codex');
+    assert.equal(c.llm.model, 'gpt-6.2-sol');
+    assert.equal(c.llm.proxy, 'http://127.0.0.1:8081');
+    assert.equal(c.vision.provider, 'codex');
+    assert.equal(c.vision.executable, '/opt/homebrew/bin/codex');
+    assert.equal(c.vision.model, 'gpt-6.2-sol');
+    assert.equal(c.vision.proxy, 'http://127.0.0.1:8081');
+    assert.equal(c.vision.reasoningEffort, 'low');
+    assert.throws(() => resolveRuntimeConfig({ configPath, llm: { provider: 'unknown' } }, {}), { code: 'CONFIG_INVALID' });
+    assert.throws(() => resolveRuntimeConfig({ configPath, vision: { executable: '' } }, {}), { code: 'CONFIG_INVALID' });
+});

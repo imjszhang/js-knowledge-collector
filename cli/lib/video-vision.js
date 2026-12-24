@@ -1,6 +1,6 @@
 /** Bounded frame analysis; visual observations never masquerade as a transcript. */
 import fs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { accessSync, constants, createReadStream } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -31,17 +31,39 @@ async function resolveMedia(video) {
     if (!(await fs.stat(media)).isFile()) throw fail('VIDEO_VISION_INPUT', '视频归档文件不存在。');
     return media;
 }
+const DEFAULT_MEDIA_FALLBACK_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
+
+export function resolveMediaBinary(name, { env = process.env, fallbackDirs = DEFAULT_MEDIA_FALLBACK_DIRS } = {}) {
+    if (path.isAbsolute(name)) return name;
+    const dirs = [...new Set([...String(env.PATH || '').split(path.delimiter).filter(Boolean), ...fallbackDirs])];
+    for (const dir of dirs) {
+        const candidate = path.join(dir, name);
+        try {
+            accessSync(candidate, constants.X_OK);
+            return candidate;
+        } catch {
+            // Try next candidate directory
+        }
+    }
+    return name;
+}
+
 async function probe(mediaPath) {
     try {
-        const { stdout } = await execute('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=duration:format=duration', '-of', 'json', mediaPath], { timeout: 30000, maxBuffer: 65536 });
+        const { stdout } = await execute(resolveMediaBinary('ffprobe'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=duration:format=duration', '-of', 'json', mediaPath], { timeout: 30000, maxBuffer: 65536 });
         const info = JSON.parse(stdout);
         if (!info.streams?.length) throw new Error('No video stream');
         return Number(info.streams[0].duration || info.format?.duration);
-    } catch { throw fail('VIDEO_VISION_MEDIA', '无法读取视频时长或视频轨道；请检查 ffprobe 与归档文件。'); }
+    } catch (error) {
+        if (error?.code === 'ENOENT') {
+            throw fail('VIDEO_VISION_MEDIA', '无法找到 ffprobe 可执行文件；请检查 ffmpeg 安装与 PATH。');
+        }
+        throw fail('VIDEO_VISION_MEDIA', '无法读取视频时长或视频轨道；请检查 ffprobe 与归档文件。');
+    }
 }
 async function extractFrame(mediaPath, seconds) {
     try {
-        const { stdout } = await execute('ffmpeg', ['-v', 'error', '-nostdin', '-ss', String(seconds), '-i', mediaPath,
+        const { stdout } = await execute(resolveMediaBinary('ffmpeg'), ['-v', 'error', '-nostdin', '-ss', String(seconds), '-i', mediaPath,
             '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=min(1280\\,iw):-2', '-q:v', '3', '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1'],
         { timeout: 30000, maxBuffer: 4 * 1024 * 1024, encoding: 'buffer' });
         return stdout;
@@ -74,7 +96,7 @@ const timestamp = seconds => `${String(Math.floor(seconds / 60)).padStart(2, '0'
 
 /** adapters are optional deterministic seams for local tests (probe/extractFrame/chat). */
 export async function analyzeArchivedVideo(video, { vision = {}, workDir, force = false } = {}, adapters = {}) {
-    const model = vision.model || 'deepseek-flash';
+    const model = vision.model || (vision.provider === 'codex' ? 'gpt-6.2-sol' : 'deepseek-flash');
     const reasoningEffort = vision.reasoningEffort || 'low';
     const maxFrames = vision.maxFrames ?? MAX_FRAMES;
     if (!Number.isInteger(maxFrames) || maxFrames < 1 || maxFrames > MAX_FRAMES) throw fail('VIDEO_VISION_CONFIG', '视觉抽帧数必须为 1–12。');
@@ -91,7 +113,7 @@ export async function analyzeArchivedVideo(video, { vision = {}, workDir, force 
         sourceUrl: video.originalPost?.sourceUrl || sourceUrl, source: video.originalPost?.source || 'platform-description' };
     const postText = originalPost.text;
     // Include source identity and sampling settings; never persist provider credentials.
-    const cacheKey = sha(JSON.stringify({ version: VERSION, mediaSha256, model, reasoningEffort, endpoint: sha(vision.baseURL || ''), frames, sourceUrl, originalPost }));
+    const cacheKey = sha(JSON.stringify({ version: VERSION, mediaSha256, model, reasoningEffort, endpoint: sha(vision.baseURL || (vision.provider === 'codex' ? 'codex' : '')), frames, sourceUrl, originalPost }));
     const cacheRoot = path.resolve(workDir || path.join(os.tmpdir(), 'knowledge-collector'), 'video-vision');
     const cacheFile = path.join(cacheRoot, `${cacheKey}.json`);
     let data, generatedAt, cacheHit = false;
